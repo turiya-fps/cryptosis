@@ -111,3 +111,54 @@ func TestOutputDirPrefersPGPDir(t *testing.T) {
 		t.Errorf("set: %q, want /tmp/pgp", got)
 	}
 }
+
+func TestReportDecryptNamesSubkeyKind(t *testing.T) {
+	fixture := func(name string) gpg.Result {
+		data, err := os.ReadFile("../gpg/testdata/pq/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gpg.Result{Status: gpg.ParseStatus(data)}
+	}
+	tests := map[string]struct {
+		result    gpg.Result
+		pqCapable bool
+		want      string
+	}{
+		"post-quantum subkey": {
+			result: fixture("decrypt-pq-2.5.status"), pqCapable: true,
+			want: "Encrypted to your post-quantum subkey.\nSignatures:\n",
+		},
+		"post-quantum subkey among several recipients": {
+			result: fixture("decrypt-mixed-2.5.status"), pqCapable: true,
+			want: "Encrypted to your post-quantum subkey.\nSignatures:\n",
+		},
+		"classical subkey on PQ gpg": {
+			result: fixture("decrypt-classical-2.5.status"), pqCapable: true,
+			want: "Encrypted to your classical subkey (not post-quantum).\nSignatures:\n",
+		},
+		"classical subkey on classical gpg: as before": {
+			result: fixture("decrypt-classical-2.5.status"), pqCapable: false,
+			want: "Signatures:\n",
+		},
+		"failed decryption": {
+			result: gpg.Result{ExitCode: 2, Status: gpg.ParseStatus([]byte(
+				"[GNUPG:] ENC_TO 599F591DA6DDAE4E 8 0\n[GNUPG:] DECRYPTION_FAILED\n"))},
+			pqCapable: true,
+			want:      "",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			startup := Startup{Config: config.Default()}
+			startup.GPG.Capabilities.PostQuantum = tc.pqCapable
+
+			New(startup, &out).reportDecrypt(t.Context(), tc.result)
+
+			if got := out.String(); !strings.HasPrefix(got, tc.want) || (tc.want == "" && got != "") {
+				t.Errorf("report = %q, want it to start with %q", got, tc.want)
+			}
+		})
+	}
+}

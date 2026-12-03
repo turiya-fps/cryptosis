@@ -54,6 +54,9 @@ type Config struct {
 	ArmorFiles                bool   `json:"armorFiles"`
 	AccessibleMode            bool   `json:"accessibleMode"`
 	AllowUnverifiedRecipients bool   `json:"allowUnverifiedRecipients"`
+	// On refuses to encrypt unless gpg and every recipient support
+	// post-quantum encryption, and passes gpg --require-pqc-encryption.
+	RequirePostQuantumRecipients bool `json:"requirePostQuantumRecipients"`
 	// Absolute directory browsed by Encrypt & decrypt and suggested for exports
 	// and saved results; empty = not set (the current directory is used).
 	// Its existence is checked when used, not on load.

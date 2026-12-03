@@ -29,6 +29,7 @@ const (
 	settingArmorFiles
 	settingAccessible
 	settingUnverifiedRecipients
+	settingRequirePQ
 	settingPGPDir
 	settingReset
 	settingBack
@@ -73,6 +74,7 @@ func (a *App) chooseSetting() (settingID, error) {
 		huh.NewOption("Armor (.asc) file output: "+onOff(c.ArmorFiles), settingArmorFiles),
 		huh.NewOption("Accessible mode: "+onOff(c.AccessibleMode), settingAccessible),
 		huh.NewOption("Allow unverified recipients: "+onOff(c.AllowUnverifiedRecipients), settingUnverifiedRecipients),
+		huh.NewOption("Require post-quantum recipients: "+onOff(c.RequirePostQuantumRecipients), settingRequirePQ),
 		huh.NewOption("PGP file directory: "+orDefault(c.PGPDir, "not set"), settingPGPDir),
 		huh.NewOption("Reset all to defaults", settingReset),
 		huh.NewOption("Back", settingBack),
@@ -114,6 +116,8 @@ func (a *App) editSetting(id settingID) (config.Config, bool, error) {
 		updated.AccessibleMode, err = a.askConfirm("Use accessible mode (plain prompts, screen-reader friendly)?", updated.AccessibleMode)
 	case settingUnverifiedRecipients:
 		updated.AllowUnverifiedRecipients, err = a.confirmUnverifiedRecipients(updated.AllowUnverifiedRecipients)
+	case settingRequirePQ:
+		updated.RequirePostQuantumRecipients, err = a.confirmRequirePostQuantum(updated.RequirePostQuantumRecipients)
 	case settingPGPDir:
 		updated.PGPDir, err = a.inputPGPDir(updated.PGPDir)
 	case settingReset:
@@ -185,6 +189,20 @@ func (a *App) confirmUnverifiedRecipients(current bool) (bool, error) {
 		Title("Allow encryption to keys you have not verified?").
 		Description("Each such encryption is still flagged and needs confirmation, and uses --trust-model always for that one command.\nAn unverified key may belong to someone else.").
 		Affirmative("Allow").Negative("Keep blocked").
+		Value(&current)
+	err := a.newForm(huh.NewGroup(field)).Run()
+	return current, err
+}
+
+func (a *App) confirmRequirePostQuantum(current bool) (bool, error) {
+	if current {
+		return a.askConfirm("Keep requiring post-quantum encryption for every recipient?", true)
+	}
+	field := huh.NewConfirm().
+		Title("Require post-quantum encryption for every recipient?").
+		Description("Encryption is refused unless your gpg (2.5.14 or newer) and every recipient, you included, have a valid post-quantum subkey; gpg also gets --require-pqc-encryption.\n" +
+			"A message is only as safe as its weakest recipient, so this keeps all of it out of reach of future quantum attacks, but you cannot write to anyone whose key has no post-quantum subkey.").
+		Affirmative("Require").Negative("Keep off").
 		Value(&current)
 	err := a.newForm(huh.NewGroup(field)).Run()
 	return current, err
