@@ -3,6 +3,7 @@ package gpg
 import (
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -167,6 +168,9 @@ func TestIsFingerprint(t *testing.T) {
 func FuzzParseKeys(f *testing.F) {
 	f.Add(readFixtureForFuzz(f, "public-keys.colons"))
 	f.Add(readFixtureForFuzz(f, "secret-keys.colons"))
+	for _, name := range []string{"pub-2.5.colons", "sec-2.5.colons", "pub-2.4.colons", "sec-2.4.colons"} {
+		f.Add(readFixtureForFuzz(f, "pq/"+name))
+	}
 	f.Add([]byte("pub:::\nfpr\nuid\nsub\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		keys, err := ParseKeys(data)
@@ -178,6 +182,9 @@ func FuzzParseKeys(f *testing.F) {
 				t.Fatalf("accepted key with invalid fingerprint %q", key.Fingerprint)
 			}
 			_ = key.AlgoName()
+			if sub, ok := key.PostQuantumSubkey(time.Now()); ok && (!sub.IsPostQuantum() || !IsFingerprint(sub.Fingerprint)) {
+				t.Fatalf("PostQuantumSubkey returned %+v", sub)
+			}
 		}
 	})
 }
@@ -188,4 +195,70 @@ func readFixtureForFuzz(f *testing.F, name string) []byte {
 		f.Fatal(err)
 	}
 	return data
+}
+
+func TestParseKeysKyberSubkeys(t *testing.T) {
+	const (
+		pqPrimary = "320C51D7F25394B322A4CD562D2AA118CF957715"
+		cvSubkey  = "F5DAB1B82D9A5F918BEEA5DCCF998F373790DC26"
+		kySubkey  = "599F591DA6DDAE4EEA99044A57F03D9E4BFBD3B4CE5148D7786BC8FDF5D94314"
+	)
+	type subkeyView struct {
+		Fingerprint, KeyID, Validity, AlgoName string
+		PostQuantum                            bool
+	}
+	tests := map[string]struct {
+		fixture string
+		want    []subkeyView
+	}{
+		"gpg 2.5 public listing": {
+			fixture: "pq/pub-2.5.colons",
+			want: []subkeyView{
+				{cvSubkey, "CF998F373790DC26", "u", "cv25519", false},
+				{kySubkey, "599F591DA6DDAE4E", "u", "ky768_cv25519", true},
+			},
+		},
+		"gpg 2.5 secret listing": {
+			fixture: "pq/sec-2.5.colons",
+			want: []subkeyView{
+				{cvSubkey, "CF998F373790DC26", "u", "cv25519", false},
+				{kySubkey, "599F591DA6DDAE4E", "u", "ky768_cv25519", true},
+			},
+		},
+		"gpg 2.4 lists Kyber without a curve and as invalid": {
+			fixture: "pq/pub-2.4.colons",
+			want: []subkeyView{
+				{cvSubkey, "CF998F373790DC26", "-", "cv25519", false},
+				{kySubkey, "599F591DA6DDAE4E", "i", "Kyber", true},
+			},
+		},
+		"gpg 2.4 secret listing with a stub Kyber subkey": {
+			fixture: "pq/sec-2.4.colons",
+			want: []subkeyView{
+				{cvSubkey, "CF998F373790DC26", "-", "cv25519", false},
+				{kySubkey, "599F591DA6DDAE4E", "i", "Kyber", true},
+			},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			keys, err := ParseKeys(readFixture(t, tc.fixture))
+			if err != nil {
+				t.Fatalf("ParseKeys: %v", err)
+			}
+			if keys[0].Fingerprint != pqPrimary {
+				t.Fatalf("first key = %s, want %s", keys[0].Fingerprint, pqPrimary)
+			}
+			if keys[0].IsPostQuantum() {
+				t.Error("ed25519 primary reported as post-quantum")
+			}
+			var got []subkeyView
+			for _, sub := range keys[0].Subkeys {
+				got = append(got, subkeyView{sub.Fingerprint, sub.KeyID, sub.Validity, sub.AlgoName(), sub.IsPostQuantum()})
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("subkeys = %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
 }

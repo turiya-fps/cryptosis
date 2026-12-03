@@ -1,6 +1,9 @@
 package gpg
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestParseVersion(t *testing.T) {
 	tests := map[string]Version{
@@ -55,5 +58,61 @@ func TestParseCapabilities(t *testing.T) {
 	}
 	if withoutOwnertrust.QuickSetOwnertrust {
 		t.Error("--quick-set-ownertrust detected from a different option")
+	}
+}
+
+func TestParsePubkeyAlgos(t *testing.T) {
+	tests := map[string]struct {
+		output string
+		want   []string
+	}{
+		"gpg 2.5.22": {
+			output: string(readFixture(t, "pq/version-2.5.22.txt")),
+			want:   []string{"RSA", "Kyber", "ELG", "DSA", "ECDH", "ECDSA", "EDDSA"},
+		},
+		"gpg 2.4.4": {
+			output: string(readFixture(t, "pq/version-2.4.4.txt")),
+			want:   []string{"RSA", "ELG", "DSA", "ECDH", "ECDSA", "EDDSA"},
+		},
+		"wrapped onto a continuation line": {
+			output: "gpg (GnuPG) 2.5.22\nPubkey: RSA, Kyber,\n        ELG, DSA\nCipher: AES\n",
+			want:   []string{"RSA", "Kyber", "ELG", "DSA"},
+		},
+		"no Pubkey line": {
+			output: "gpg (GnuPG) 2.5.22\nCipher: AES\n",
+			want:   nil,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := ParsePubkeyAlgos([]byte(tc.output))
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("ParsePubkeyAlgos = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostQuantumCapable(t *testing.T) {
+	tests := map[string]struct {
+		fixture string
+		want    bool
+	}{
+		"2.4.4 has no Kyber":                 {fixture: "pq/version-2.4.4.txt", want: false},
+		"2.5.13 is older than PQMinVersion":  {fixture: "pq/version-2.5.13.txt", want: false},
+		"2.5.22 with Kyber":                  {fixture: "pq/version-2.5.22.txt", want: true},
+		"2.5.22 built without Kyber support": {fixture: "pq/version-2.5.22-no-kyber.txt", want: false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			output := readFixture(t, tc.fixture)
+			version, err := ParseVersion(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := postQuantumCapable(version, ParsePubkeyAlgos(output)); got != tc.want {
+				t.Errorf("postQuantumCapable(%v) = %v, want %v", version, got, tc.want)
+			}
+		})
 	}
 }

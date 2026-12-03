@@ -62,6 +62,15 @@ func (k KeyMaterial) AlgoName() string {
 	}
 }
 
+// kyberAlgo is gpg's ID for its composite ML-KEM (Kyber) + ECC encryption
+// keys (LibrePGP). RFC 9580 leaves 8 unassigned.
+const kyberAlgo = 8
+
+// IsPostQuantum reports whether this is a Kyber (post-quantum) key.
+func (k KeyMaterial) IsPostQuantum() bool {
+	return k.Algo == kyberAlgo
+}
+
 // UID is a user ID. UserID is unescaped but untrusted: sanitize before display.
 type UID struct {
 	Validity string
@@ -77,20 +86,23 @@ type Key struct {
 	Subkeys    []KeyMaterial
 }
 
-// OpenPGP public-key algorithm IDs (RFC 9580 section 9.1, plus legacy IDs).
+// OpenPGP public-key algorithm IDs (RFC 9580 section 9.1, plus legacy IDs
+// and gpg's Kyber). gpg 2.5 names a Kyber key's variant in the curve field
+// ("ky768_cv25519"), which AlgoName prefers; gpg 2.4 leaves it empty.
 var pubkeyAlgoNames = map[int]string{
-	1:  "RSA",
-	2:  "RSA (encrypt only)",
-	3:  "RSA (sign only)",
-	16: "Elgamal",
-	17: "DSA",
-	18: "ECDH",
-	19: "ECDSA",
-	22: "EdDSA",
-	25: "X25519",
-	26: "X448",
-	27: "Ed25519",
-	28: "Ed448",
+	1:         "RSA",
+	2:         "RSA (encrypt only)",
+	3:         "RSA (sign only)",
+	kyberAlgo: "Kyber",
+	16:        "Elgamal",
+	17:        "DSA",
+	18:        "ECDH",
+	19:        "ECDSA",
+	22:        "EdDSA",
+	25:        "X25519",
+	26:        "X448",
+	27:        "Ed25519",
+	28:        "Ed448",
 }
 
 // ParseKeys parses `--with-colons --with-fingerprint` output of --list-keys or

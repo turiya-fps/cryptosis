@@ -1,5 +1,7 @@
 package gpg
 
+import "strconv"
+
 // DecryptSucceeded reports whether a --decrypt run produced output that may be
 // delivered.
 //
@@ -43,4 +45,32 @@ func hasFailureOtherThanExit(statuses Statuses) bool {
 		}
 	}
 	return false
+}
+
+// DecryptionKeyAlgo returns the subkey that decrypted the message and its
+// public-key algorithm (8 for Kyber), found by matching DECRYPTION_KEY's
+// fingerprint against the key IDs of the ENC_TO lines. A v4 key ID is the
+// last 16 hex digits of the fingerprint, a v5 key ID the first 16. ok is
+// false when no key decrypted the message or nothing matches.
+func DecryptionKeyAlgo(statuses Statuses) (fpr string, algo int, ok bool) {
+	decryptionKey, found := statuses.First("DECRYPTION_KEY")
+	if !found || len(decryptionKey.Args) == 0 || !IsFingerprint(decryptionKey.Args[0]) {
+		return "", 0, false
+	}
+	fpr = decryptionKey.Args[0]
+	keyID := fpr[len(fpr)-16:]
+	if len(fpr) == 64 {
+		keyID = fpr[:16]
+	}
+	for _, line := range statuses {
+		if line.Keyword != "ENC_TO" || len(line.Args) < 2 || line.Args[0] != keyID {
+			continue
+		}
+		algo, err := strconv.Atoi(line.Args[1])
+		if err != nil {
+			return "", 0, false
+		}
+		return fpr, algo, true
+	}
+	return "", 0, false
 }

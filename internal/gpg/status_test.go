@@ -35,11 +35,18 @@ func TestParseStatusSkipsNoise(t *testing.T) {
 func FuzzParseStatus(f *testing.F) {
 	f.Add([]byte("[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG A B\n"))
 	f.Add([]byte("[GNUPG:] \n[GNUPG:]\t\x00\n"))
+	for _, name := range []string{"decrypt-pq-2.5.status", "decrypt-classical-2.5.status", "decrypt-mixed-2.5.status"} {
+		f.Add(readFixtureForFuzz(f, "pq/"+name))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		for _, line := range ParseStatus(data) {
+		statuses := ParseStatus(data)
+		for _, line := range statuses {
 			if line.Keyword == "" {
 				t.Fatal("empty keyword accepted")
 			}
+		}
+		if fpr, _, ok := DecryptionKeyAlgo(statuses); ok != IsFingerprint(fpr) {
+			t.Fatalf("DecryptionKeyAlgo returned %q, ok=%v", fpr, ok)
 		}
 	})
 }

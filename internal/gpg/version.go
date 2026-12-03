@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -12,6 +13,10 @@ import (
 // MinVersion is the oldest supported gpg: 2.2.17 added --locate-external-keys
 // and the signature-spoofing fixes cryptosis relies on.
 var MinVersion = Version{Major: 2, Minor: 2, Patch: 17}
+
+// PQMinVersion is the oldest gpg whose Kyber (post-quantum) keys cryptosis
+// uses: 2.5.14 added Kyber secret key export, so backups can be restored.
+var PQMinVersion = Version{Major: 2, Minor: 5, Patch: 14}
 
 // Version is a gpg release number.
 type Version struct {
@@ -64,10 +69,13 @@ func leadingDigits(s string) string {
 	return s[:end]
 }
 
-// Capabilities are optional gpg features, detected from --dump-options rather
-// than inferred from version numbers.
+// Capabilities are optional gpg features. Options are detected from
+// --dump-options rather than inferred from version numbers.
 type Capabilities struct {
 	QuickSetOwnertrust bool
+	// PostQuantum is set when gpg can create, use and back up Kyber
+	// encryption subkeys: its build lists Kyber and it is PQMinVersion or newer.
+	PostQuantum bool
 }
 
 // ParseCapabilities reads `gpg --dump-options` output (one option per line).
@@ -78,6 +86,39 @@ func ParseCapabilities(dumpOptions []byte) Capabilities {
 		options[strings.TrimSpace(scanner.Text())] = true
 	}
 	return Capabilities{QuickSetOwnertrust: options["--quick-set-ownertrust"]}
+}
+
+// ParsePubkeyAlgos returns the public-key algorithm names on the "Pubkey:"
+// line of `gpg --version` output, including any indented continuation lines.
+func ParsePubkeyAlgos(versionOutput []byte) []string {
+	var algos []string
+	inPubkey := false
+	scanner := bufio.NewScanner(bytes.NewReader(versionOutput))
+	for scanner.Scan() {
+		line := scanner.Text()
+		rest, isPubkey := strings.CutPrefix(line, "Pubkey:")
+		isContinuation := inPubkey && strings.HasPrefix(line, " ")
+		if !isPubkey && !isContinuation {
+			inPubkey = false
+			continue
+		}
+		if isContinuation {
+			rest = line
+		}
+		inPubkey = true
+		for name := range strings.SplitSeq(rest, ",") {
+			if name = strings.TrimSpace(name); name != "" {
+				algos = append(algos, name)
+			}
+		}
+	}
+	return algos
+}
+
+// postQuantumCapable applies the capability rule: Kyber in the build, and a
+// version whose Kyber keys can be exported and restored.
+func postQuantumCapable(version Version, pubkeyAlgos []string) bool {
+	return version.AtLeast(PQMinVersion) && slices.Contains(pubkeyAlgos, "Kyber")
 }
 
 // Info describes the gpg installation cryptosis is driving.
@@ -106,7 +147,9 @@ func (r *Runner) Probe(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	return Info{Bin: r.bin, Version: version, Capabilities: ParseCapabilities(optionsResult.Stdout)}, nil
+	capabilities := ParseCapabilities(optionsResult.Stdout)
+	capabilities.PostQuantum = postQuantumCapable(version, ParsePubkeyAlgos(versionResult.Stdout))
+	return Info{Bin: r.bin, Version: version, Capabilities: capabilities}, nil
 }
 
 func (r *Runner) runRequiringSuccess(ctx context.Context, c Command) (Result, error) {

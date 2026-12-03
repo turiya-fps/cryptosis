@@ -42,3 +42,57 @@ func TestDecryptSucceeded(t *testing.T) {
 		}
 	}
 }
+
+func TestDecryptionKeyAlgo(t *testing.T) {
+	const (
+		kyberSubkey = "599F591DA6DDAE4EEA99044A57F03D9E4BFBD3B4CE5148D7786BC8FDF5D94314"
+		cvSubkey    = "F5DAB1B82D9A5F918BEEA5DCCF998F373790DC26"
+		primary     = "320C51D7F25394B322A4CD562D2AA118CF957715"
+	)
+	tests := map[string]struct {
+		status  string
+		wantFpr string
+		want    int
+		wantOK  bool
+	}{
+		"Kyber subkey, v5 key ID from the start of the fingerprint": {
+			status: string(readFixture(t, "pq/decrypt-pq-2.5.status")), wantFpr: kyberSubkey, want: 8, wantOK: true,
+		},
+		"cv25519 subkey, v4 key ID from the end of the fingerprint": {
+			status: string(readFixture(t, "pq/decrypt-classical-2.5.status")), wantFpr: cvSubkey, want: 18, wantOK: true,
+		},
+		"mixed recipients, decrypted with the second": {
+			status: string(readFixture(t, "pq/decrypt-mixed-2.5.status")), wantFpr: kyberSubkey, want: 8, wantOK: true,
+		},
+		"no DECRYPTION_KEY (passphrase or failed)": {
+			status: "[GNUPG:] ENC_TO 599F591DA6DDAE4E 8 0\n[GNUPG:] DECRYPTION_FAILED\n",
+		},
+		"hidden recipient (zero key ID)": {
+			status: "[GNUPG:] ENC_TO 0000000000000000 8 0\n[GNUPG:] DECRYPTION_KEY " + kyberSubkey + " " + primary + " u\n",
+		},
+		"v5 fingerprint must not match on its last 16 hex": {
+			status: "[GNUPG:] ENC_TO 7786BC8FDF5D9431 8 0\n[GNUPG:] DECRYPTION_KEY " + kyberSubkey + " " + primary + " u\n",
+		},
+		"v4 fingerprint must not match on its first 16 hex": {
+			status: "[GNUPG:] ENC_TO F5DAB1B82D9A5F91 18 0\n[GNUPG:] DECRYPTION_KEY " + cvSubkey + " " + primary + " u\n",
+		},
+		"non-numeric algorithm": {
+			status: "[GNUPG:] ENC_TO CF998F373790DC26 x 0\n[GNUPG:] DECRYPTION_KEY " + cvSubkey + " " + primary + " u\n",
+		},
+		"malformed DECRYPTION_KEY fingerprint": {
+			status: "[GNUPG:] ENC_TO CF998F373790DC26 18 0\n[GNUPG:] DECRYPTION_KEY CF998F373790DC26 " + primary + " u\n",
+		},
+		"truncated lines": {
+			status: "[GNUPG:] ENC_TO\n[GNUPG:] DECRYPTION_KEY\n",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			fpr, algo, ok := DecryptionKeyAlgo(ParseStatus([]byte(tc.status)))
+
+			if fpr != tc.wantFpr || algo != tc.want || ok != tc.wantOK {
+				t.Errorf("DecryptionKeyAlgo = %q, %d, %v; want %q, %d, %v", fpr, algo, ok, tc.wantFpr, tc.want, tc.wantOK)
+			}
+		})
+	}
+}

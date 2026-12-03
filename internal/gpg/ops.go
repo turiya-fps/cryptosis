@@ -1,6 +1,7 @@
 package gpg
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 )
@@ -18,8 +19,10 @@ func QuickGenerateKeyCommand(uid, algo, expiry string) Command {
 
 // ExportCommand exports the given keys (by fingerprint), armored or binary,
 // secret keys when secret is set. dropSubkeys names subkeys (by fingerprint)
-// to leave out of the export.
-func ExportCommand(fprs []string, secret, armor bool, dropSubkeys []string) (Command, error) { //nolint:revive // dropSubkeys is applied in the next change
+// to leave out of the export, such as Kyber subkeys that gpg 2.2 cannot
+// import; each must be a fingerprint, since it becomes part of a filter
+// expression.
+func ExportCommand(fprs []string, secret, armor bool, dropSubkeys []string) (Command, error) {
 	option := "--export"
 	label := "Export public key"
 	if secret {
@@ -30,7 +33,28 @@ func ExportCommand(fprs []string, secret, armor bool, dropSubkeys []string) (Com
 	if armor {
 		options = append(options, "--armor")
 	}
+	if len(dropSubkeys) > 0 {
+		terms := make([]string, 0, len(dropSubkeys))
+		for _, fpr := range dropSubkeys {
+			if !IsFingerprint(fpr) {
+				return Command{}, fmt.Errorf("export: subkey %q to leave out is not a fingerprint", fpr)
+			}
+			terms = append(terms, "fpr="+fpr)
+		}
+		options = append(options, "--export-filter", "drop-subkey="+strings.Join(terms, " || "))
+	}
 	return Command{label: label, options: options, operands: fprs}, nil
+}
+
+// AddKyberSubkeyCommand adds a post-quantum (Kyber-768 + X25519) encryption
+// subkey to the key fpr. expiry is gpg's relative form ("2y") or "never".
+// The fingerprint and the existing subkeys stay as they are.
+func AddKyberSubkeyCommand(fpr, expiry string) Command {
+	return Command{
+		label:    "Add post-quantum subkey",
+		options:  []string{"--quick-add-key"},
+		operands: []string{fpr, "ky768_cv25519", "encr", expiry},
+	}
 }
 
 // DeleteCommand deletes a key. withSecret deletes the secret key and its
@@ -155,16 +179,29 @@ type EncryptTo struct {
 // only, after the user confirmed encryption to unverified keys; the option
 // stays visible in the command preview. requirePQ makes gpg refuse any
 // recipient without a post-quantum subkey. armor selects armored output.
-func EncryptCommand(recipients []EncryptTo, signFpr string, trustAlways, requirePQ, armor bool) (Command, error) { //nolint:revive // requirePQ is applied in the next change
+//
+// Recipients must be fingerprints: a pin suffix ("!") on anything else would
+// change what gpg matches.
+func EncryptCommand(recipients []EncryptTo, signFpr string, trustAlways, requirePQ, armor bool) (Command, error) {
 	options := []string{"--encrypt"}
 	for _, recipient := range recipients {
-		options = append(options, "--recipient", recipient.Fpr)
+		if !IsFingerprint(recipient.Fpr) {
+			return Command{}, fmt.Errorf("encrypt: recipient %q is not a fingerprint", recipient.Fpr)
+		}
+		spec := recipient.Fpr
+		if recipient.Pinned {
+			spec += "!"
+		}
+		options = append(options, "--recipient", spec)
 	}
 	if signFpr != "" {
 		options = append(options, "--sign", "--local-user", signFpr)
 	}
 	if trustAlways {
 		options = append(options, "--trust-model", "always")
+	}
+	if requirePQ {
+		options = append(options, "--require-pqc-encryption")
 	}
 	return Command{label: "Encrypt", options: append(options, armorOption(armor))}, nil
 }
