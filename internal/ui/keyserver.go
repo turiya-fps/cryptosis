@@ -331,6 +331,11 @@ func (a *App) publishKey(ctx context.Context) error {
 	if err != nil || fpr == "" {
 		return ignoreAbort(err)
 	}
+	return a.publishKeyFpr(ctx, fpr)
+}
+
+// publishKeyFpr asks how to publish the key with fingerprint fpr and does it.
+func (a *App) publishKeyFpr(ctx context.Context, fpr string) error {
 	var method publishMethod
 	menu := huh.NewSelect[publishMethod]().
 		Title("How?").
