@@ -1,0 +1,3 @@
+gpg: packet(14) with unknown version 5
+gpg: read_block: read error: Unknown version in packet
+gpg: import from '/out/pq.asc' failed: Invalid keyring

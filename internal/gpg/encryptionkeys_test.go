@@ -99,3 +99,29 @@ func TestPostQuantumSubkeyFromListings(t *testing.T) {
 		})
 	}
 }
+
+func TestIsUsableAt(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	tests := map[string]struct {
+		validity string
+		expires  time.Time
+		want     bool
+	}{
+		"ultimate, no expiry":       {validity: "u", want: true},
+		"validity not yet computed": {validity: "-", want: true},
+		"expiring later":            {validity: "u", expires: now.Add(time.Hour), want: true},
+		"past its expiry date":      {validity: "u", expires: now.Add(-time.Hour)},
+		"marked expired":            {validity: "e"},
+		"revoked":                   {validity: "r"},
+		"disabled":                  {validity: "d"},
+		"invalid":                   {validity: "i"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			m := KeyMaterial{Validity: tc.validity, Expires: tc.expires}
+			if got := m.IsUsableAt(now); got != tc.want {
+				t.Errorf("IsUsableAt = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

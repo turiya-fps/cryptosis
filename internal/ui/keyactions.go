@@ -27,7 +27,11 @@ const (
 // and run without confirmation, like a listing; the armored output is shown
 // in the cleared full-screen view and vanishes from scrollback.
 func (a *App) showPublicKey(ctx context.Context, key gpg.Key) error {
-	cmd, err := gpg.ExportCommand([]string{key.Fingerprint}, false, true, nil)
+	drop, err := a.askCompatibleExport(key)
+	if err != nil {
+		return ignoreAbort(err)
+	}
+	cmd, err := gpg.ExportCommand([]string{key.Fingerprint}, false, true, drop)
 	if err != nil {
 		return err
 	}
@@ -44,20 +48,30 @@ func (a *App) showPublicKey(ctx context.Context, key gpg.Key) error {
 
 func (a *App) exportKey(ctx context.Context, key gpg.Key, secret bool) error {
 	if secret {
-		confirmed, err := a.confirmTypedFingerprint(secretExportWarning, key.Fingerprint)
+		confirmed, err := a.confirmTypedFingerprint(secretExportWarningFor(key), key.Fingerprint)
 		if err != nil || !confirmed {
 			return ignoreAbort(err)
 		}
 	}
+	var drop []string
+	if !secret {
+		var err error
+		if drop, err = a.askCompatibleExport(key); err != nil {
+			return ignoreAbort(err)
+		}
+	}
 	suffix := "-public.asc"
-	if secret {
+	switch {
+	case secret:
 		suffix = "-secret.asc"
+	case len(drop) > 0:
+		suffix = "-public-compat.asc"
 	}
 	output, err := a.askOutputPath("Export to file", key.KeyID+suffix)
 	if err != nil || output.dest == "" {
 		return ignoreAbort(err)
 	}
-	cmd, err := gpg.ExportCommand([]string{key.Fingerprint}, secret, true, nil)
+	cmd, err := gpg.ExportCommand([]string{key.Fingerprint}, secret, true, drop)
 	if err != nil {
 		return err
 	}
@@ -178,18 +192,25 @@ func (a *App) deleteKey(ctx context.Context, key gpg.Key, hasSecret bool) error 
 
 // runMutation previews, confirms and runs a command that changes the keyring.
 func (a *App) runMutation(ctx context.Context, cmd gpg.Command) error {
+	_, err := a.confirmMutation(ctx, cmd) // declining is not an error here
+	return err
+}
+
+// confirmMutation is runMutation that also reports whether the command ran:
+// ran is false when the user declined.
+func (a *App) confirmMutation(ctx context.Context, cmd gpg.Command) (ran bool, err error) {
 	result, ran, err := a.confirmAndRun(ctx, cmd)
 	if ran {
 		a.invalidateKeyring()
 	}
 	if err != nil || !ran {
-		return err
+		return ran, err
 	}
 	if result.ExitCode != 0 {
-		return errGPGFailed
+		return true, errGPGFailed
 	}
 	fmt.Fprintln(a.out, "Done.")
-	return nil
+	return true, nil
 }
 
 type outputFile struct {
