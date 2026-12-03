@@ -177,3 +177,19 @@ func mustChmod(t *testing.T, path string, mode os.FileMode) {
 		t.Fatal(err)
 	}
 }
+
+func TestRequirePostQuantumRecipients(t *testing.T) {
+	if Default().RequirePostQuantumRecipients {
+		t.Error("requirePostQuantumRecipients is on by default")
+	}
+	path := newConfigPath(t)
+	if err := os.WriteFile(path, []byte(`{"requirePostQuantumRecipients": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := Load(path)
+
+	if err != nil || !loaded.RequirePostQuantumRecipients {
+		t.Errorf("Load = %+v, %v; want requirePostQuantumRecipients on", loaded, err)
+	}
+}

@@ -121,7 +121,7 @@ func TestResolveUnverifiedRefusesWithoutSetting(t *testing.T) {
 
 	request, ok, err := app.resolveUnverified([]recipient{unverified})
 
-	if err != nil || ok || len(request.fprs) != 0 {
+	if err != nil || ok || len(request.chosen) != 0 {
 		t.Fatalf("ok=%v err=%v request=%+v, want refusal", ok, err, request)
 	}
 	printed := out.String()

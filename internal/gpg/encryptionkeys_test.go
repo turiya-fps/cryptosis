@@ -24,7 +24,7 @@ func TestPostQuantumSubkey(t *testing.T) {
 		return m
 	}
 	ky := func(fill, validity string, created time.Time) KeyMaterial {
-		return subkey(fill, kyberAlgo, validity, created)
+		return subkey(fill, KyberAlgo, validity, created)
 	}
 	withExpiry := func(m KeyMaterial, expires time.Time) KeyMaterial {
 		m.Expires = expires

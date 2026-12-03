@@ -263,11 +263,7 @@ func (a *App) encrypt(ctx context.Context) error {
 	// Text input is always armored: the result is meant for a message body
 	// or the clipboard. Files follow the armor setting.
 	armor := in.path == "" || a.Config.ArmorFiles
-	recipients := make([]gpg.EncryptTo, 0, len(request.fprs))
-	for _, fpr := range request.fprs {
-		recipients = append(recipients, gpg.EncryptTo{Fpr: fpr})
-	}
-	cmd, err := gpg.EncryptCommand(recipients, signFpr, request.trustAlways, false, armor)
+	cmd, err := gpg.EncryptCommand(encryptTargets(request.chosen), signFpr, request.trustAlways, request.requirePQ, armor)
 	if err != nil {
 		return err
 	}
@@ -279,6 +275,9 @@ func (a *App) encrypt(ctx context.Context) error {
 	}
 	if in.path != "" {
 		job.suggested = in.path + armorSuffix(armor)
+	}
+	if summary := postQuantumSummary(request.chosen, a.GPG.Capabilities.PostQuantum); summary != "" {
+		fmt.Fprint(a.out, "\n"+summary)
 	}
 	if signFpr == "" {
 		fmt.Fprintln(a.out, "\ngpg will not ask for a passphrase: encryption uses public keys only.")
@@ -320,11 +319,28 @@ func (a *App) reportDecrypt(ctx context.Context, result gpg.Result) {
 	if !succeeded && len(gpg.ParseSignatures(result.Status)) == 0 {
 		return
 	}
+	if succeeded {
+		a.reportDecryptionKey(result.Status)
+	}
 	if succeeded && result.ExitCode != 0 {
 		fmt.Fprintln(a.out, missingSignerNote)
 	}
 	fmt.Fprintln(a.out, "Signatures:")
 	a.reportSignatures(ctx, result.Status)
+}
+
+// reportDecryptionKey says whether the message was encrypted to a
+// post-quantum subkey. "Classical" is only worth saying where gpg could
+// have used post-quantum; elsewhere the report stays as it was.
+func (a *App) reportDecryptionKey(statuses gpg.Statuses) {
+	_, algo, ok := gpg.DecryptionKeyAlgo(statuses)
+	switch {
+	case !ok:
+	case algo == gpg.KyberAlgo:
+		fmt.Fprintln(a.out, "Encrypted to your post-quantum subkey.")
+	case a.GPG.Capabilities.PostQuantum:
+		fmt.Fprintln(a.out, "Encrypted to your classical subkey (not post-quantum).")
+	}
 }
 
 // cryptJob is one encrypt or decrypt run, independent of the input source.

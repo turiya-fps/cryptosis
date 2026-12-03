@@ -62,13 +62,13 @@ func (k KeyMaterial) AlgoName() string {
 	}
 }
 
-// kyberAlgo is gpg's ID for its composite ML-KEM (Kyber) + ECC encryption
+// KyberAlgo is gpg's ID for its composite ML-KEM (Kyber) + ECC encryption
 // keys (LibrePGP). RFC 9580 leaves 8 unassigned.
-const kyberAlgo = 8
+const KyberAlgo = 8
 
 // IsPostQuantum reports whether this is a Kyber (post-quantum) key.
 func (k KeyMaterial) IsPostQuantum() bool {
-	return k.Algo == kyberAlgo
+	return k.Algo == KyberAlgo
 }
 
 // UID is a user ID. UserID is unescaped but untrusted: sanitize before display.
@@ -93,7 +93,7 @@ var pubkeyAlgoNames = map[int]string{
 	1:         "RSA",
 	2:         "RSA (encrypt only)",
 	3:         "RSA (sign only)",
-	kyberAlgo: "Kyber",
+	KyberAlgo: "Kyber",
 	16:        "Elgamal",
 	17:        "DSA",
 	18:        "ECDH",

@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Binary returns the absolute path of gpg, skipping the test when gpg is absent.
@@ -75,14 +77,14 @@ done
 // GenerateKey creates a passphrase-less key for uid and returns its fingerprint.
 func GenerateKey(t testing.TB, bin, home, uid string) string {
 	t.Helper()
-	cmd := exec.Command(bin, "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "", //nolint:gosec // G204: test helper
-		"--status-fd", "1", "--quick-generate-key", uid, "future-default", "default", "2y")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("generate key: %v: %s", err, stderr.String())
-	}
+	return GenerateKeyAt(t, bin, home, uid, time.Time{})
+}
+
+// GenerateKeyAt is GenerateKey with the key created at created (zero: now),
+// for tests that need subkeys of a known age without sleeping.
+func GenerateKeyAt(t testing.TB, bin, home, uid string, created time.Time) string {
+	t.Helper()
+	out := runAt(t, bin, home, created, "--status-fd", "1", "--quick-generate-key", uid, "future-default", "default", "2y")
 	for _, line := range strings.Split(string(out), "\n") {
 		fields := strings.Fields(line)
 		isKeyCreated := len(fields) == 4 && fields[0] == "[GNUPG:]" && fields[1] == "KEY_CREATED"
@@ -92,4 +94,30 @@ func GenerateKey(t testing.TB, bin, home, uid string) string {
 	}
 	t.Fatalf("generate key: no KEY_CREATED status in %q", out)
 	return ""
+}
+
+// AddKyberSubkey adds a non-expiring ky768_cv25519 encryption subkey to the
+// passphrase-less key fpr, created at created (zero: now). It needs a gpg
+// that supports Kyber.
+func AddKyberSubkey(t testing.TB, bin, home, fpr string, created time.Time) {
+	t.Helper()
+	runAt(t, bin, home, created, "--quick-add-key", fpr, "ky768_cv25519", "encr", "never")
+}
+
+// runAt runs gpg with a loopback empty passphrase, and with gpg's clock set
+// to created when it is not zero; it returns stdout.
+func runAt(t testing.TB, bin, home string, created time.Time, args ...string) []byte {
+	t.Helper()
+	base := []string{"--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", ""}
+	if !created.IsZero() {
+		base = append(base, "--faked-system-time", strconv.FormatInt(created.Unix(), 10))
+	}
+	cmd := exec.Command(bin, append(base, args...)...) //nolint:gosec // G204: test helper
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("gpg %s: %v: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return out
 }
