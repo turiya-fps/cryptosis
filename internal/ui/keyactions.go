@@ -27,7 +27,11 @@ const (
 // and run without confirmation, like a listing; the armored output is shown
 // in the cleared full-screen view and vanishes from scrollback.
 func (a *App) showPublicKey(ctx context.Context, key gpg.Key) error {
-	result, err := a.runReadOnly(ctx, gpg.ExportCommand([]string{key.Fingerprint}, false, true))
+	cmd, err := gpg.ExportCommand([]string{key.Fingerprint}, false, true, nil)
+	if err != nil {
+		return err
+	}
+	result, err := a.runReadOnly(ctx, cmd)
 	if err != nil {
 		return err
 	}
@@ -53,8 +57,12 @@ func (a *App) exportKey(ctx context.Context, key gpg.Key, secret bool) error {
 	if err != nil || output.dest == "" {
 		return ignoreAbort(err)
 	}
+	cmd, err := gpg.ExportCommand([]string{key.Fingerprint}, secret, true, nil)
+	if err != nil {
+		return err
+	}
 	exported := func(result gpg.Result) bool { return result.Succeeded("EXPORTED") }
-	_, _, err = a.runToFile(ctx, gpg.ExportCommand([]string{key.Fingerprint}, secret, true), output, exported)
+	_, _, err = a.runToFile(ctx, cmd, output, exported)
 	return err
 }
 

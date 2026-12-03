@@ -263,8 +263,16 @@ func (a *App) encrypt(ctx context.Context) error {
 	// Text input is always armored: the result is meant for a message body
 	// or the clipboard. Files follow the armor setting.
 	armor := in.path == "" || a.Config.ArmorFiles
+	recipients := make([]gpg.EncryptTo, 0, len(request.fprs))
+	for _, fpr := range request.fprs {
+		recipients = append(recipients, gpg.EncryptTo{Fpr: fpr})
+	}
+	cmd, err := gpg.EncryptCommand(recipients, signFpr, request.trustAlways, false, armor)
+	if err != nil {
+		return err
+	}
 	job := cryptJob{
-		cmd:       gpg.EncryptCommand(request.fprs, signFpr, request.trustAlways, armor),
+		cmd:       cmd,
 		succeeded: encrypted,
 		outTitle:  "Encrypt to",
 		label:     "Encrypted:",

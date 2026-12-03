@@ -17,8 +17,9 @@ func QuickGenerateKeyCommand(uid, algo, expiry string) Command {
 }
 
 // ExportCommand exports the given keys (by fingerprint), armored or binary,
-// secret keys when secret is set.
-func ExportCommand(fprs []string, secret, armor bool) Command {
+// secret keys when secret is set. dropSubkeys names subkeys (by fingerprint)
+// to leave out of the export.
+func ExportCommand(fprs []string, secret, armor bool, dropSubkeys []string) (Command, error) { //nolint:revive // dropSubkeys is applied in the next change
 	option := "--export"
 	label := "Export public key"
 	if secret {
@@ -29,7 +30,7 @@ func ExportCommand(fprs []string, secret, armor bool) Command {
 	if armor {
 		options = append(options, "--armor")
 	}
-	return Command{label: label, options: options, operands: fprs}
+	return Command{label: label, options: options, operands: fprs}, nil
 }
 
 // DeleteCommand deletes a key. withSecret deletes the secret key and its
@@ -141,14 +142,23 @@ func GenRevokeCommand(fpr string, reasonCode int, description string) (Command, 
 	}, nil
 }
 
+// EncryptTo is one --recipient for EncryptCommand: a primary key
+// fingerprint, or a subkey fingerprint when Pinned (gpg then encrypts to
+// exactly that subkey).
+type EncryptTo struct {
+	Fpr    string
+	Pinned bool
+}
+
 // EncryptCommand encrypts (and optionally signs with signFpr) the data fed
 // to stdin. trustAlways adds --trust-model always for this one invocation
 // only, after the user confirmed encryption to unverified keys; the option
-// stays visible in the command preview. armor selects armored output.
-func EncryptCommand(recipients []string, signFpr string, trustAlways, armor bool) Command {
+// stays visible in the command preview. requirePQ makes gpg refuse any
+// recipient without a post-quantum subkey. armor selects armored output.
+func EncryptCommand(recipients []EncryptTo, signFpr string, trustAlways, requirePQ, armor bool) (Command, error) { //nolint:revive // requirePQ is applied in the next change
 	options := []string{"--encrypt"}
-	for _, fpr := range recipients {
-		options = append(options, "--recipient", fpr)
+	for _, recipient := range recipients {
+		options = append(options, "--recipient", recipient.Fpr)
 	}
 	if signFpr != "" {
 		options = append(options, "--sign", "--local-user", signFpr)
@@ -156,7 +166,7 @@ func EncryptCommand(recipients []string, signFpr string, trustAlways, armor bool
 	if trustAlways {
 		options = append(options, "--trust-model", "always")
 	}
-	return Command{label: "Encrypt", options: append(options, armorOption(armor))}
+	return Command{label: "Encrypt", options: append(options, armorOption(armor))}, nil
 }
 
 // DecryptCommand decrypts the data fed to stdin, writing plaintext to

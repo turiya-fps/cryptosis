@@ -15,10 +15,10 @@ import (
 func TestEncryptCommandArgv(t *testing.T) {
 	runner := &Runner{bin: "/usr/bin/gpg"}
 
-	plain := runner.Argv(EncryptCommand([]string{strings.Repeat("A", 40)}, "", false, false))
-	signed := runner.Argv(EncryptCommand(
-		[]string{strings.Repeat("A", 40), strings.Repeat("B", 40)},
-		strings.Repeat("C", 40), true, true))
+	plain := runner.Argv(must(t)(EncryptCommand(encryptTo(strings.Repeat("A", 40)), "", false, false, false)))
+	signed := runner.Argv(must(t)(EncryptCommand(
+		encryptTo(strings.Repeat("A", 40), strings.Repeat("B", 40)),
+		strings.Repeat("C", 40), true, false, true)))
 
 	wantPlain := "/usr/bin/gpg --batch --status-fd 3 --encrypt --recipient " + strings.Repeat("A", 40) + " --no-armor"
 	if got := strings.Join(plain, " "); got != wantPlain {
@@ -31,6 +31,26 @@ func TestEncryptCommandArgv(t *testing.T) {
 	if got := strings.Join(signed, " "); got != wantSigned {
 		t.Errorf("signed = %q, want %q", got, wantSigned)
 	}
+}
+
+// must fails the test when building a command fails.
+func must(t *testing.T) func(Command, error) Command {
+	return func(cmd Command, err error) Command {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("build command: %v", err)
+		}
+		return cmd
+	}
+}
+
+// encryptTo lists unpinned recipients.
+func encryptTo(fprs ...string) []EncryptTo {
+	recipients := make([]EncryptTo, 0, len(fprs))
+	for _, fpr := range fprs {
+		recipients = append(recipients, EncryptTo{Fpr: fpr})
+	}
+	return recipients
 }
 
 func TestSignAndVerifyCommandArgv(t *testing.T) {
@@ -57,7 +77,7 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 	plaintext := []byte("secret plans\nsecond line\n")
 	ctx := context.Background()
 
-	encrypted, err := runner.Run(ctx, EncryptCommand([]string{fpr}, "", false, false).WithStdin(bytes.NewReader(plaintext)))
+	encrypted, err := runner.Run(ctx, must(t)(EncryptCommand(encryptTo(fpr), "", false, false, false)).WithStdin(bytes.NewReader(plaintext)))
 	if err != nil || !encrypted.Succeeded("BEGIN_ENCRYPTION", "END_ENCRYPTION") {
 		t.Fatalf("encrypt: err=%v exit=%d status=%+v stderr=%s", err, encrypted.ExitCode, encrypted.Status, encrypted.Stderr)
 	}
@@ -82,7 +102,7 @@ func TestEncryptSignDecryptReportsSignature(t *testing.T) {
 	fpr := gpgtest.GenerateKey(t, runner.Bin(), home, "Own <own@example.org>")
 	ctx := context.Background()
 
-	encrypted, err := runner.Run(ctx, EncryptCommand([]string{fpr}, fpr, false, true).WithStdin(strings.NewReader("hello")))
+	encrypted, err := runner.Run(ctx, must(t)(EncryptCommand(encryptTo(fpr), fpr, false, false, true)).WithStdin(strings.NewReader("hello")))
 	if err != nil || !encrypted.Succeeded("END_ENCRYPTION") {
 		t.Fatalf("encrypt+sign: err=%v exit=%d stderr=%s", err, encrypted.ExitCode, encrypted.Stderr)
 	}
@@ -113,7 +133,7 @@ func TestEncryptToUntrustedKeyNeedsTrustModelAlways(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	refused, err := runner.Run(ctx, EncryptCommand([]string{peerFpr}, "", false, false).WithStdin(strings.NewReader("data")))
+	refused, err := runner.Run(ctx, must(t)(EncryptCommand(encryptTo(peerFpr), "", false, false, false)).WithStdin(strings.NewReader("data")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +141,7 @@ func TestEncryptToUntrustedKeyNeedsTrustModelAlways(t *testing.T) {
 		t.Fatalf("encryption to unverified key unexpectedly worked: %+v", refused.Status)
 	}
 
-	allowed, err := runner.Run(ctx, EncryptCommand([]string{peerFpr}, "", true, false).WithStdin(strings.NewReader("data")))
+	allowed, err := runner.Run(ctx, must(t)(EncryptCommand(encryptTo(peerFpr), "", true, false, false)).WithStdin(strings.NewReader("data")))
 	if err != nil || !allowed.Succeeded("END_ENCRYPTION") {
 		t.Fatalf("encrypt with --trust-model always: err=%v exit=%d stderr=%s", err, allowed.ExitCode, allowed.Stderr)
 	}
@@ -236,7 +256,7 @@ func newMissingSignerFixture(t *testing.T) missingSignerFixture {
 // as binary OpenPGP.
 func (f missingSignerFixture) encryptSigned(t *testing.T, plaintext string) []byte {
 	t.Helper()
-	cmd := EncryptCommand([]string{f.recipientFpr}, f.senderFpr, true, false).WithStdin(strings.NewReader(plaintext))
+	cmd := must(t)(EncryptCommand(encryptTo(f.recipientFpr), f.senderFpr, true, false, false)).WithStdin(strings.NewReader(plaintext))
 	encrypted, err := f.sender.Run(context.Background(), cmd)
 	if err != nil || !encrypted.Succeeded("END_ENCRYPTION") {
 		t.Fatalf("encrypt+sign: err=%v exit=%d stderr=%s", err, encrypted.ExitCode, encrypted.Stderr)

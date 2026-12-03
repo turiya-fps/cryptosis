@@ -53,7 +53,7 @@ func classifyRecipient(key gpg.Key, now time.Time) recipient {
 	if !key.Expires.IsZero() && now.After(key.Expires) {
 		return blocked("expired")
 	}
-	if !hasUsableEncryptionKey(key, now) {
+	if !key.HasUsableEncryptionKey(now) {
 		return blocked("no usable encryption (sub)key")
 	}
 	switch key.Validity {
@@ -63,25 +63,6 @@ func classifyRecipient(key gpg.Key, now time.Time) recipient {
 		entry.status = recipientUnverified
 	}
 	return entry
-}
-
-// hasUsableEncryptionKey reports whether the key itself or a subkey can
-// encrypt now. Capability letters are lowercase for a key's own uses; the
-// uppercase E on a primary is only gpg's whole-key summary and does not count.
-func hasUsableEncryptionKey(key gpg.Key, now time.Time) bool {
-	material := []gpg.KeyMaterial{key.KeyMaterial}
-	material = append(material, key.Subkeys...)
-	for _, m := range material {
-		if !strings.ContainsRune(m.Capabilities, 'e') {
-			continue
-		}
-		expired := !m.Expires.IsZero() && now.After(m.Expires)
-		if m.Validity == "r" || m.Validity == "e" || m.Validity == "d" || m.Validity == "i" || expired {
-			continue
-		}
-		return true
-	}
-	return false
 }
 
 // weakAlgoNote tags weak algorithms in the picker (analysis: warn on weak keys).
