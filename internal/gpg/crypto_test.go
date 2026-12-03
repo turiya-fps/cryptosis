@@ -3,6 +3,7 @@ package gpg
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,68 @@ func TestEncryptCommandArgv(t *testing.T) {
 		" --trust-model always --armor"
 	if got := strings.Join(signed, " "); got != wantSigned {
 		t.Errorf("signed = %q, want %q", got, wantSigned)
+	}
+}
+
+func TestEncryptCommandPostQuantumArgv(t *testing.T) {
+	runner := &Runner{bin: "/usr/bin/gpg"}
+	primary := strings.Repeat("A", 40)
+	kyber := strings.Repeat("B", 64)
+	tests := map[string]struct {
+		recipients []EncryptTo
+		requirePQ  bool
+		want       string
+	}{
+		"pinned Kyber subkey next to a primary": {
+			recipients: []EncryptTo{{Fpr: kyber, Pinned: true}, {Fpr: primary}},
+			want:       "--encrypt --recipient " + kyber + "! --recipient " + primary + " --no-armor",
+		},
+		"pinned v4 fingerprint": {
+			recipients: []EncryptTo{{Fpr: primary, Pinned: true}},
+			want:       "--encrypt --recipient " + primary + "! --no-armor",
+		},
+		"require post-quantum encryption": {
+			recipients: []EncryptTo{{Fpr: kyber, Pinned: true}},
+			requirePQ:  true,
+			want:       "--encrypt --recipient " + kyber + "! --require-pqc-encryption --no-armor",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cmd, err := EncryptCommand(tc.recipients, "", false, tc.requirePQ, false)
+			if err != nil {
+				t.Fatalf("EncryptCommand: %v", err)
+			}
+
+			got := strings.Join(runner.Argv(cmd), " ")
+
+			if want := "/usr/bin/gpg --batch --status-fd 3 " + tc.want; got != want {
+				t.Errorf("argv = %q\nwant   %q", got, want)
+			}
+		})
+	}
+}
+
+func TestEncryptCommandRejectsInvalidFingerprints(t *testing.T) {
+	for name, fpr := range map[string]string{
+		"empty":                 "",
+		"key ID":                strings.Repeat("A", 16),
+		"lower case":            strings.Repeat("a", 40),
+		"already pinned":        strings.Repeat("A", 40) + "!",
+		"name instead of a fpr": "alice@example.org",
+		"option-like":           "--trust-model",
+	} {
+		for _, pinned := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s pinned=%v", name, pinned), func(t *testing.T) {
+				recipients := []EncryptTo{{Fpr: strings.Repeat("C", 40)}, {Fpr: fpr, Pinned: pinned}}
+
+				_, err := EncryptCommand(recipients, "", false, false, false)
+
+				if err == nil {
+					t.Errorf("EncryptCommand accepted recipient %q", fpr)
+				}
+			})
+		}
 	}
 }
 

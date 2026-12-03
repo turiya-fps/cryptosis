@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -454,5 +455,145 @@ func TestGenRevokeUnexpectedPromptAborts(t *testing.T) {
 	}
 	if len(result.Stdout) != 0 {
 		t.Errorf("aborted gen-revoke wrote %d bytes", len(result.Stdout))
+	}
+}
+
+func TestExportCommandDropSubkeysArgv(t *testing.T) {
+	runner := &Runner{bin: "/usr/bin/gpg"}
+	primary := strings.Repeat("A", 40)
+	first, second := strings.Repeat("B", 64), strings.Repeat("C", 40)
+	tests := map[string]struct {
+		drop []string
+		want string
+	}{
+		"nothing dropped": {drop: nil, want: "--export --armor -- " + primary},
+		"one subkey":      {drop: []string{first}, want: "--export --armor --export-filter drop-subkey=fpr=" + first + " -- " + primary},
+		"several subkeys": {drop: []string{first, second}, want: "--export --armor --export-filter drop-subkey=fpr=" + first + " || fpr=" + second + " -- " + primary},
+		"empty, not nil":  {drop: []string{}, want: "--export --armor -- " + primary},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cmd, err := ExportCommand([]string{primary}, false, true, tc.drop)
+			if err != nil {
+				t.Fatalf("ExportCommand: %v", err)
+			}
+
+			got := runner.Argv(cmd)
+
+			want := append([]string{"/usr/bin/gpg", "--batch", "--status-fd", "3"}, splitArgv(tc.want)...)
+			if !slices.Equal(got, want) {
+				t.Errorf("argv = %q\nwant   %q", got, want)
+			}
+		})
+	}
+}
+
+// splitArgv splits on spaces, except inside the drop-subkey expression, which
+// gpg receives as one argument.
+func splitArgv(s string) []string {
+	before, expr, found := strings.Cut(s, "drop-subkey=")
+	if !found {
+		return strings.Fields(s)
+	}
+	expr, after, _ := strings.Cut(expr, " -- ")
+	return append(append(strings.Fields(before), "drop-subkey="+expr, "--"), strings.Fields(after)...)
+}
+
+func TestExportCommandRejectsInvalidDropSubkeys(t *testing.T) {
+	for name, fpr := range map[string]string{
+		"empty":            "",
+		"key ID":           strings.Repeat("A", 16),
+		"lower case":       strings.Repeat("a", 64),
+		"filter injection": strings.Repeat("A", 40) + " || uid=~x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ExportCommand([]string{strings.Repeat("D", 40)}, false, true, []string{strings.Repeat("E", 40), fpr})
+
+			if err == nil {
+				t.Errorf("ExportCommand accepted drop-subkey %q", fpr)
+			}
+		})
+	}
+}
+
+func TestExportDropsListedSubkeys(t *testing.T) {
+	runner, home := newTestRunner(t)
+	fpr := gpgtest.GenerateKey(t, runner.Bin(), home, "Dropper <drop@example.org>")
+	addSubkey(t, runner.Bin(), home, fpr)
+	addSubkey(t, runner.Bin(), home, fpr)
+	key := listOneKey(t, runner, fpr, false)
+	if len(key.Subkeys) != 3 {
+		t.Fatalf("got %d subkeys, want 3", len(key.Subkeys))
+	}
+	kept := key.Subkeys[0].Fingerprint
+	drop := []string{key.Subkeys[1].Fingerprint, key.Subkeys[2].Fingerprint}
+
+	exported, err := runner.Run(t.Context(), must(t)(ExportCommand([]string{fpr}, false, true, drop)))
+	if err != nil || !exported.Succeeded("EXPORTED") {
+		t.Fatalf("export: err=%v exit=%d stderr=%s", err, exported.ExitCode, exported.Stderr)
+	}
+
+	preview, err := runner.Run(t.Context(), ImportPreviewCommand().WithStdin(bytes.NewReader(exported.Stdout)))
+	if err != nil || !preview.Succeeded() {
+		t.Fatalf("import preview: err=%v exit=%d stderr=%s", err, preview.ExitCode, preview.Stderr)
+	}
+	keys, err := ParseKeys(preview.Stdout)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("ParseKeys: %d keys, %v", len(keys), err)
+	}
+	var got []string
+	for _, sub := range keys[0].Subkeys {
+		got = append(got, sub.Fingerprint)
+	}
+	if want := []string{kept}; !slices.Equal(got, want) {
+		t.Errorf("exported subkeys = %q, want %q", got, want)
+	}
+}
+
+// addSubkey adds a classical encryption subkey to the passphrase-less key fpr.
+func addSubkey(t *testing.T, bin, home, fpr string) {
+	t.Helper()
+	cmd := exec.Command(bin, "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+		"--quick-add-key", fpr, "cv25519", "encr", "never")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("add subkey: %v: %s", err, out)
+	}
+}
+
+func TestAddKyberSubkeyCommandArgv(t *testing.T) {
+	runner := &Runner{bin: "/usr/bin/gpg"}
+	fpr := strings.Repeat("A", 40)
+
+	got := runner.Argv(AddKyberSubkeyCommand(fpr, "2y"))
+
+	want := []string{"/usr/bin/gpg", "--batch", "--status-fd", "3", "--quick-add-key", "--", fpr, "ky768_cv25519", "encr", "2y"}
+	if !slices.Equal(got, want) {
+		t.Errorf("argv = %q\nwant   %q", got, want)
+	}
+}
+
+func TestAddKyberSubkey(t *testing.T) {
+	runner, home := newTestRunner(t)
+	info, err := runner.Probe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Capabilities.PostQuantum {
+		t.Skipf("gpg %s cannot create post-quantum subkeys", info.Version)
+	}
+	fpr := gpgtest.GenerateKey(t, runner.Bin(), home, "Kyber <kyber@example.org>")
+
+	added, err := runner.Run(t.Context(), AddKyberSubkeyCommand(fpr, "never"))
+	if err != nil || !added.Succeeded() {
+		t.Fatalf("add Kyber subkey: err=%v exit=%d stderr=%s", err, added.ExitCode, added.Stderr)
+	}
+
+	key := listOneKey(t, runner, fpr, false)
+	sub, ok := key.PostQuantumSubkey(time.Now())
+	if !ok {
+		t.Fatalf("no usable Kyber subkey in %+v", key.Subkeys)
+	}
+	if sub.AlgoName() != "ky768_cv25519" || len(sub.Fingerprint) != 64 {
+		t.Errorf("Kyber subkey = %s %s, want ky768_cv25519 with a v5 fingerprint", sub.AlgoName(), sub.Fingerprint)
 	}
 }
