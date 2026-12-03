@@ -364,7 +364,11 @@ func (a *App) publishSendKeys(ctx context.Context, fpr string) error {
 
 func (a *App) publishVKS(ctx context.Context, fpr string) error {
 	fmt.Fprintln(a.out, "Exporting the public key…")
-	exported, err := a.runReadOnly(ctx, gpg.ExportCommand([]string{fpr}, false, true))
+	cmd, err := gpg.ExportCommand([]string{fpr}, false, true, nil)
+	if err != nil {
+		return err
+	}
+	exported, err := a.runReadOnly(ctx, cmd)
 	if err != nil {
 		return err
 	}

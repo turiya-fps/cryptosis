@@ -167,7 +167,7 @@ func TestExportPublicAndSecretKeys(t *testing.T) {
 	runner, home := newTestRunner(t)
 	fpr := gpgtest.GenerateKey(t, runner.Bin(), home, "Exported <exp@example.org>")
 
-	public, err := runner.Run(context.Background(), ExportCommand([]string{fpr}, false, true))
+	public, err := runner.Run(context.Background(), must(t)(ExportCommand([]string{fpr}, false, true, nil)))
 	if err != nil || !public.Succeeded("EXPORTED") {
 		t.Fatalf("export public: err=%v exit=%d stderr=%s", err, public.ExitCode, public.Stderr)
 	}
@@ -175,7 +175,7 @@ func TestExportPublicAndSecretKeys(t *testing.T) {
 		t.Error("public export is not armored")
 	}
 
-	secret, err := runner.Run(context.Background(), ExportCommand([]string{fpr}, true, false))
+	secret, err := runner.Run(context.Background(), must(t)(ExportCommand([]string{fpr}, true, false, nil)))
 	if err != nil || !secret.Succeeded("EXPORTED") {
 		t.Fatalf("export secret: err=%v exit=%d stderr=%s", err, secret.ExitCode, secret.Stderr)
 	}
