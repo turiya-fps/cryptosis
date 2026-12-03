@@ -23,9 +23,12 @@ func (k Key) HasUsableEncryptionKey(now time.Time) bool {
 // canEncryptAt reports whether this key material has the encrypt capability
 // and is neither revoked, expired, disabled nor invalid at now.
 func (m KeyMaterial) canEncryptAt(now time.Time) bool {
-	if !strings.ContainsRune(m.Capabilities, 'e') {
-		return false
-	}
+	return strings.ContainsRune(m.Capabilities, 'e') && m.IsUsableAt(now)
+}
+
+// IsUsableAt reports whether this key material is neither revoked, expired,
+// disabled nor invalid at now.
+func (m KeyMaterial) IsUsableAt(now time.Time) bool {
 	expired := !m.Expires.IsZero() && now.After(m.Expires)
 	unusable := m.Validity == "r" || m.Validity == "e" || m.Validity == "d" || m.Validity == "i"
 	return !expired && !unusable
