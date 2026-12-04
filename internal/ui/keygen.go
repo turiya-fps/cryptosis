@@ -43,12 +43,14 @@ func (a *App) generateKey(ctx context.Context) error {
 	return a.finishNewKey(ctx, fpr, request.expiry, a.confirmMutation)
 }
 
-// newKeyNote is printed before a key is generated. With post-quantum gpg it
-// warns of the second passphrase prompt: gpg-agent caches the new passphrase
-// only for the gpg run that set it, so adding the Kyber subkey unlocks the key
-// again.
+// newKeyNote is printed before a key is generated. cryptosis shows nothing
+// while gpg waits for pinentry, so the note names every window that may open:
+// gpg-agent's confirm for a weak passphrase, and, with post-quantum gpg, a
+// second passphrase prompt (gpg-agent caches the new passphrase only for the
+// gpg run that set it, so adding the Kyber subkey unlocks the key again).
 func newKeyNote(postQuantum bool) string {
-	const prompt = "gpg will ask for a passphrase to protect the new key."
+	const prompt = "gpg will ask for a passphrase to protect the new key; a weak one opens a second window to confirm it. " +
+		"If nothing seems to happen, look behind your other windows."
 	if !postQuantum {
 		return prompt
 	}

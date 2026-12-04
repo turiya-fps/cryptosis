@@ -353,17 +353,31 @@ func TestFinishNewKeyPointsToActionWhenKyberStepDoesNotRun(t *testing.T) {
 	}
 }
 
-// gpg can't reuse the new passphrase across commands, so the Kyber step asks
-// for it again (U2); the note says so up front. Without PQ gpg the note is
-// unchanged.
+// The note warns of every passphrase window keygen can open: a weak
+// passphrase gets a second confirm window, and some desktops open pinentry
+// behind other windows. With PQ gpg it adds the Kyber step's second prompt
+// (U2), since gpg can't reuse the new passphrase across commands.
 func TestNewKeyNote(t *testing.T) {
-	if got, want := newKeyNote(false), "gpg will ask for a passphrase to protect the new key."; got != want {
-		t.Errorf("classical: got %q, want %q", got, want)
+	windowHints := []string{"weak", "behind your other windows"}
+	cases := []struct {
+		postQuantum bool
+		want        []string
+		dontWant    string
+	}{
+		{false, windowHints, "post-quantum"},
+		{true, append(windowHints, "post-quantum subkey", "once more", gpg22ImportNote), ""},
 	}
-	pq := newKeyNote(true)
-	for _, want := range []string{"post-quantum subkey", "once more", gpg22ImportNote} {
-		if !strings.Contains(pq, want) {
-			t.Errorf("post-quantum: %q lacks %q", pq, want)
-		}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("postQuantum=%v", c.postQuantum), func(t *testing.T) {
+			got := newKeyNote(c.postQuantum)
+			for _, want := range c.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q lacks %q", got, want)
+				}
+			}
+			if c.dontWant != "" && strings.Contains(got, c.dontWant) {
+				t.Errorf("%q mentions %q", got, c.dontWant)
+			}
+		})
 	}
 }
