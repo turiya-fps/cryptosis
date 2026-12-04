@@ -28,10 +28,7 @@ func (a *App) generateKey(ctx context.Context) error {
 		return ignoreAbort(err)
 	}
 	uid := buildUserID(request.name, request.comment, request.email)
-	fmt.Fprintln(a.out, "\ngpg will ask for a passphrase to protect the new key.")
-	if a.GPG.Capabilities.PostQuantum {
-		fmt.Fprintln(a.out, "cryptosis then adds a post-quantum subkey. "+gpg22ImportNote)
-	}
+	fmt.Fprintln(a.out, "\n"+newKeyNote(a.GPG.Capabilities.PostQuantum))
 	result, ran, err := a.confirmAndRun(ctx, gpg.QuickGenerateKeyCommand(uid, a.Config.KeyAlgo, request.expiry))
 	if ran {
 		a.invalidateKeyring()
@@ -44,6 +41,18 @@ func (a *App) generateKey(ctx context.Context) error {
 		return errGPGFailed
 	}
 	return a.finishNewKey(ctx, fpr, request.expiry, a.confirmMutation)
+}
+
+// newKeyNote is printed before a key is generated. With post-quantum gpg it
+// warns of the second passphrase prompt: gpg-agent caches the new passphrase
+// only for the gpg run that set it, so adding the Kyber subkey unlocks the key
+// again.
+func newKeyNote(postQuantum bool) string {
+	const prompt = "gpg will ask for a passphrase to protect the new key."
+	if !postQuantum {
+		return prompt
+	}
+	return prompt + "\ncryptosis then adds a post-quantum subkey, and gpg asks for the new passphrase once more to unlock the key. " + gpg22ImportNote
 }
 
 // runFunc runs a command that changes the keyring: confirmMutation, which

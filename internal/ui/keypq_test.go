@@ -352,3 +352,18 @@ func TestFinishNewKeyPointsToActionWhenKyberStepDoesNotRun(t *testing.T) {
 		})
 	}
 }
+
+// gpg can't reuse the new passphrase across commands, so the Kyber step asks
+// for it again (U2); the note says so up front. Without PQ gpg the note is
+// unchanged.
+func TestNewKeyNote(t *testing.T) {
+	if got, want := newKeyNote(false), "gpg will ask for a passphrase to protect the new key."; got != want {
+		t.Errorf("classical: got %q, want %q", got, want)
+	}
+	pq := newKeyNote(true)
+	for _, want := range []string{"post-quantum subkey", "once more", gpg22ImportNote} {
+		if !strings.Contains(pq, want) {
+			t.Errorf("post-quantum: %q lacks %q", pq, want)
+		}
+	}
+}
