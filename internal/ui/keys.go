@@ -28,6 +28,7 @@ const (
 	actionExportPublic
 	actionExportSecret
 	actionSetExpiry
+	actionAddPQSubkey
 	actionSetOwnertrust
 	actionGenRevoke
 	actionDelete
@@ -192,7 +193,7 @@ func (a *App) manageKey(ctx context.Context, fpr string) error {
 		renderKeyDetail(a.out, ring, key, time.Now())
 
 		hasSecret := ring.hasSecret[fpr]
-		action, err := a.chooseKeyAction(hasSecret)
+		action, err := a.chooseKeyAction(key, hasSecret)
 		if errors.Is(err, huh.ErrUserAborted) || action == actionBack {
 			return nil
 		}
@@ -206,13 +207,26 @@ func (a *App) manageKey(ctx context.Context, fpr string) error {
 	}
 }
 
-func (a *App) chooseKeyAction(hasSecret bool) (keyAction, error) {
+func (a *App) chooseKeyAction(key gpg.Key, hasSecret bool) (keyAction, error) {
+	var action keyAction
+	menu := huh.NewSelect[keyAction]().Title("Key actions").Options(a.keyActionOptions(key, hasSecret, time.Now())...).Value(&action)
+	err := a.newForm(huh.NewGroup(menu)).Run()
+	return action, err
+}
+
+// keyActionOptions lists the actions for key at now. A Kyber subkey is
+// offered only for a usable own key: gpg adds one to an expired key, already
+// expired.
+func (a *App) keyActionOptions(key gpg.Key, hasSecret bool, now time.Time) []huh.Option[keyAction] {
 	options := []huh.Option[keyAction]{huh.NewOption("Show public key (no file)", actionShowPublic), huh.NewOption("Export public key", actionExportPublic)}
 	if hasSecret {
 		options = append(options,
 			huh.NewOption("Export secret key", actionExportSecret),
 			huh.NewOption("Change expiry", actionSetExpiry),
 		)
+		if a.GPG.Capabilities.PostQuantum && key.IsUsableAt(now) {
+			options = append(options, huh.NewOption("Add post-quantum subkey", actionAddPQSubkey))
+		}
 	}
 	options = append(options, huh.NewOption("Set owner trust", actionSetOwnertrust))
 	if hasSecret {
@@ -223,12 +237,7 @@ func (a *App) chooseKeyAction(hasSecret bool) (keyAction, error) {
 	} else {
 		options = append(options, huh.NewOption("Delete public key", actionDelete))
 	}
-	options = append(options, huh.NewOption("Back", actionBack))
-
-	var action keyAction
-	menu := huh.NewSelect[keyAction]().Title("Key actions").Options(options...).Value(&action)
-	err := a.newForm(huh.NewGroup(menu)).Run()
-	return action, err
+	return append(options, huh.NewOption("Back", actionBack))
 }
 
 func (a *App) runKeyAction(ctx context.Context, action keyAction, key gpg.Key, hasSecret bool) error {
@@ -241,6 +250,8 @@ func (a *App) runKeyAction(ctx context.Context, action keyAction, key gpg.Key, h
 		return a.exportKey(ctx, key, true)
 	case actionSetExpiry:
 		return a.changeExpiry(ctx, key)
+	case actionAddPQSubkey:
+		return a.addPostQuantumSubkey(ctx, key)
 	case actionSetOwnertrust:
 		return a.setOwnertrust(ctx, key)
 	case actionGenRevoke:

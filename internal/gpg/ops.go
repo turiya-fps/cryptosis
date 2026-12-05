@@ -47,7 +47,8 @@ func ExportCommand(fprs []string, secret, armor bool, dropSubkeys []string) (Com
 }
 
 // AddKyberSubkeyCommand adds a post-quantum (Kyber-768 + X25519) encryption
-// subkey to the key fpr. expiry is gpg's relative form ("2y") or "never".
+// subkey to the key fpr. expiry is gpg's relative form ("2y"), an ISO
+// timestamp in UTC ("20281201T100000"), or "never".
 // The fingerprint and the existing subkeys stay as they are.
 func AddKyberSubkeyCommand(fpr, expiry string) Command {
 	return Command{

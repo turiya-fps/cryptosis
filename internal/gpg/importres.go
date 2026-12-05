@@ -1,6 +1,9 @@
 package gpg
 
-import "strconv"
+import (
+	"bytes"
+	"strconv"
+)
 
 // ImportSummary is the tail of an --import run, from the IMPORT_RES status
 // line (gnupg doc/DETAILS, "Import/Export").
@@ -86,4 +89,13 @@ func joinComma(parts []string) string {
 		result += part
 	}
 	return result
+}
+
+// ImportFailedOnUnknownKeyVersion reports an import that failed because gpg
+// can't read a v5 key packet, as gpg 2.2 does with a Kyber subkey. gpg 2.2
+// writes no status line for this (only IMPORT_RES with zero counts, or
+// nothing with show-only), so it matches the stderr text, which is English
+// only when gpg's messages aren't translated.
+func ImportFailedOnUnknownKeyVersion(r Result) bool {
+	return r.ExitCode != 0 && bytes.Contains(r.Stderr, []byte("with unknown version 5"))
 }

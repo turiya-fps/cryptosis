@@ -82,6 +82,7 @@ Vulnerabilities: see [SECURITY.md](SECURITY.md).
 ## Troubleshooting
 
 - **Ctrl-C ignored at passphrase prompt:** use pinentry's Cancel/Esc.
+- **cryptosis seems to hang:** gpg is waiting for a passphrase window that opened behind other windows (seen with `pinentry-gnome3` on KDE Wayland); look there. On KDE, `pinentry-program /usr/bin/pinentry-qt` in `~/.gnupg/gpg-agent.conf` may help.
 - **pinentry "Required environment variable not set":** no terminfo for `$TERM`; install it or use `TERM=xterm-256color`.
 - **No passphrase prompt on macOS:** pinentry-mac saved it in Keychain; remove it there.
 - **keys.openpgp.org key "no user ID":** owner hasn't verified their address; get the key from them.
