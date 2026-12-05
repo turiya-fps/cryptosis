@@ -2,6 +2,7 @@ package gpg
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +133,28 @@ func TestRequirePQRejectsClassicalRecipient(t *testing.T) {
 	}
 	if !pqOnly.Succeeded("END_ENCRYPTION") {
 		t.Errorf("post-quantum-only list refused: exit=%d stderr=%s", pqOnly.ExitCode, pqOnly.Stderr)
+	}
+}
+
+func TestImportFailedOnUnknownKeyVersion(t *testing.T) {
+	recorded, err := os.ReadFile("testdata/pq/import-pq-2.2.27.stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		r    Result
+		want bool
+	}{
+		{"gpg 2.2 reading a Kyber subkey", Result{ExitCode: 2, Stderr: recorded}, true},
+		{"other import failure", Result{ExitCode: 2, Stderr: []byte("gpg: no valid OpenPGP data found.\n")}, false},
+		{"success", Result{ExitCode: 0}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ImportFailedOnUnknownKeyVersion(c.r); got != c.want {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
 	}
 }

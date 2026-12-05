@@ -140,6 +140,9 @@ func (a *App) previewImport(ctx context.Context, data []byte) ([]gpg.Key, error)
 func (a *App) previewImportCommand(ctx context.Context, cmd gpg.Command, data []byte) ([]gpg.Key, error) {
 	preview, err := a.runReadOnly(ctx, cmd.WithStdin(bytes.NewReader(data)))
 	if err != nil {
+		if gpg.ImportFailedOnUnknownKeyVersion(preview) {
+			fmt.Fprintln(a.out, importNewerFormatHint)
+		}
 		return nil, err
 	}
 	keys, err := gpg.ParseKeys(preview.Stdout)

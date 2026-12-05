@@ -28,7 +28,7 @@ func (a *App) generateKey(ctx context.Context) error {
 		return ignoreAbort(err)
 	}
 	uid := buildUserID(request.name, request.comment, request.email)
-	fmt.Fprintln(a.out, "\ngpg will ask for a passphrase to protect the new key.")
+	fmt.Fprintln(a.out, "\n"+newKeyNote(a.GPG.Capabilities.PostQuantum))
 	result, ran, err := a.confirmAndRun(ctx, gpg.QuickGenerateKeyCommand(uid, a.Config.KeyAlgo, request.expiry))
 	if ran {
 		a.invalidateKeyring()
@@ -40,13 +40,48 @@ func (a *App) generateKey(ctx context.Context) error {
 	if result.ExitCode != 0 || !created {
 		return errGPGFailed
 	}
-	a.printNewKey(ctx, fpr)
+	return a.finishNewKey(ctx, fpr, request.expiry, a.confirmMutation)
+}
 
-	shouldMatchSubkeyExpiry := a.Config.SubkeyExpiryMatchesPrimary && request.expiry != "never"
-	if shouldMatchSubkeyExpiry {
-		return a.matchSubkeyExpiry(ctx, fpr, request.expiry)
+// newKeyNote is printed before a key is generated. cryptosis shows nothing
+// while gpg waits for pinentry, so the note names every window that may open:
+// gpg-agent's confirm for a weak passphrase, and, with post-quantum gpg, a
+// second passphrase prompt (gpg-agent caches the new passphrase only for the
+// gpg run that set it, so adding the Kyber subkey unlocks the key again).
+func newKeyNote(postQuantum bool) string {
+	const prompt = "gpg will ask for a passphrase to protect the new key; a weak one opens a second window to confirm it. " +
+		"If nothing seems to happen, look behind your other windows."
+	if !postQuantum {
+		return prompt
 	}
-	return nil
+	return prompt + "\ncryptosis then adds a post-quantum subkey, and gpg asks for the new passphrase once more to unlock the key. " + gpg22ImportNote
+}
+
+// runFunc runs a command that changes the keyring: confirmMutation, which
+// previews and confirms it, or a test's direct run. ran is false when the
+// user declined.
+type runFunc func(ctx context.Context, cmd gpg.Command) (ran bool, err error)
+
+// finishNewKey completes the just-generated key fpr: it adds a Kyber subkey
+// when gpg can encrypt post-quantum, then gives the classical subkeys the
+// primary's expiry when the settings ask for it. A failed or declined Kyber
+// step leaves the classical key in place, so the expiry step still runs.
+func (a *App) finishNewKey(ctx context.Context, fpr, expiry string, run runFunc) error {
+	a.printNewKey(ctx, fpr)
+	var kyberErr error
+	if a.GPG.Capabilities.PostQuantum {
+		var ran bool
+		ran, kyberErr = a.addKyberSubkey(ctx, fpr, run)
+		if kyberErr != nil || !ran {
+			fmt.Fprintln(a.out, "The key was created without a post-quantum subkey. Add one later with the key action \"Add post-quantum subkey\".")
+		}
+	}
+	var expiryErr error
+	shouldMatchSubkeyExpiry := a.Config.SubkeyExpiryMatchesPrimary && expiry != "never"
+	if shouldMatchSubkeyExpiry {
+		expiryErr = a.matchSubkeyExpiry(ctx, fpr, expiry, run)
+	}
+	return errors.Join(kyberErr, expiryErr)
 }
 
 func (a *App) askNewKeyDetails() (newKeyRequest, error) {
@@ -119,9 +154,10 @@ func (a *App) printNewKey(ctx context.Context, fpr string) {
 	}
 }
 
-// matchSubkeyExpiry gives each new subkey the primary key's expiry (gpg
-// leaves the generated encryption subkey without one).
-func (a *App) matchSubkeyExpiry(ctx context.Context, fpr, expiry string) error {
+// matchSubkeyExpiry gives each new classical subkey the primary key's expiry
+// (gpg leaves the generated encryption subkey without one). A Kyber subkey
+// got its expiry when it was added.
+func (a *App) matchSubkeyExpiry(ctx context.Context, fpr, expiry string, run runFunc) error {
 	ring, err := a.loadKeyring(ctx)
 	if err != nil {
 		return err
@@ -132,7 +168,11 @@ func (a *App) matchSubkeyExpiry(ctx context.Context, fpr, expiry string) error {
 	}
 	fmt.Fprintln(a.out, "\nSetting the subkey expiry to match the primary key (Settings: New encryption subkey expiry).")
 	for _, subkey := range key.Subkeys {
-		if err := a.runMutation(ctx, gpg.QuickSetExpireCommand(fpr, expiry, subkey.Fingerprint)); err != nil {
+		if subkey.IsPostQuantum() {
+			continue
+		}
+		// A declined subkey keeps its expiry; the next one is still offered.
+		if _, err := run(ctx, gpg.QuickSetExpireCommand(fpr, expiry, subkey.Fingerprint)); err != nil {
 			return err
 		}
 	}
