@@ -3,7 +3,9 @@ package ui
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/turiya-fps/cryptosis/internal/gpg"
@@ -13,7 +15,13 @@ const (
 	pqRestoreNote         = "This key has a post-quantum subkey: restore it on gpg 2.5.14+; gpg 2.4 loses the subkey and gpg 2.2 can't import the key."
 	gpg22ImportNote       = "gpg 2.2 can't import keys with a post-quantum subkey, so give contacts on gpg 2.2 a compatible export (Export public key)."
 	importNewerFormatHint = "This key probably has a post-quantum subkey, which your gpg can't read. Ask its owner for a compatible export, or upgrade gpg."
+	keysOpenPGPStripsNote = "keys.openpgp.org removes post-quantum subkeys: publishing there updates only the classical key, so senders need the post-quantum subkey from an export or WKD."
+	keyserverGPG22Note    = "Contacts on gpg 2.2 who fetch this key from a keyserver will fail to import it."
 )
+
+// keysOpenPGPHost strips Kyber subkeys on upload (ANALYSIS U1, verified
+// 2026-12-07). Matched exactly: other keyservers are untested.
+const keysOpenPGPHost = "keys.openpgp.org"
 
 // secretExportWarningFor is the warning shown before exporting key's secret
 // key, with a restore note when the key has a Kyber subkey.
@@ -98,12 +106,24 @@ func (a *App) addPostQuantumSubkey(ctx context.Context, key gpg.Key) error {
 	if err != nil || !ran {
 		return err
 	}
-	fmt.Fprintln(a.out, "\nSenders only use the new subkey once they have the updated key. Contacts on gpg 2.2 who fetch it from a keyserver will fail to import it.")
+	fmt.Fprintln(a.out, "\nSenders only use the new subkey once they have the updated key.")
 	publish, err := a.askConfirm("Publish the updated key now?", false)
 	if err != nil || !publish {
 		return ignoreAbort(err)
 	}
 	return a.publishKeyFpr(ctx, key.Fingerprint)
+}
+
+// postQuantumPublishNote is shown before publishing key to keyserver when
+// key has a Kyber subkey, in any state: a revocation spreads too.
+func postQuantumPublishNote(key gpg.Key, keyserver string) string {
+	if !slices.ContainsFunc(key.Subkeys, gpg.KeyMaterial.IsPostQuantum) {
+		return ""
+	}
+	if parsed, err := url.Parse(keyserver); err == nil && strings.EqualFold(parsed.Hostname(), keysOpenPGPHost) {
+		return keysOpenPGPStripsNote
+	}
+	return keyserverGPG22Note
 }
 
 // askCompatibleExport asks whether to leave key's Kyber subkeys out of a

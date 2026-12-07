@@ -59,7 +59,7 @@ const (
 	menuCrypt
 	menuSignVerify
 	menuKeyserver
-	menuGPGInfo
+	menuPostQuantum
 	menuSettings
 	menuQuit
 )
@@ -90,7 +90,7 @@ func (a *App) chooseMainMenu() (menuItem, error) {
 			huh.NewOption("Encrypt & decrypt", menuCrypt),
 			huh.NewOption("Sign & verify", menuSignVerify),
 			huh.NewOption("Keyserver / WKD", menuKeyserver),
-			huh.NewOption("gpg version", menuGPGInfo),
+			huh.NewOption("gpg & post-quantum", menuPostQuantum),
 			huh.NewOption("Settings", menuSettings),
 			huh.NewOption("Quit", menuQuit),
 		).
@@ -109,8 +109,8 @@ func (a *App) dispatch(ctx context.Context, choice menuItem) error {
 		return a.runFiles(ctx)
 	case menuKeyserver:
 		return a.runKeyserver(ctx)
-	case menuGPGInfo:
-		return a.showGPGVersion(ctx)
+	case menuPostQuantum:
+		return a.runPostQuantum(ctx)
 	case menuSettings:
 		return a.runSettings()
 	default:

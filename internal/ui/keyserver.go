@@ -336,6 +336,15 @@ func (a *App) publishKey(ctx context.Context) error {
 
 // publishKeyFpr asks how to publish the key with fingerprint fpr and does it.
 func (a *App) publishKeyFpr(ctx context.Context, fpr string) error {
+	ring, err := a.loadKeyring(ctx)
+	if err != nil {
+		return err
+	}
+	if key, found := ring.find(fpr); found {
+		if note := postQuantumPublishNote(key, a.Config.Keyserver); note != "" {
+			fmt.Fprintf(a.out, "\n%s\n", note)
+		}
+	}
 	var method publishMethod
 	menu := huh.NewSelect[publishMethod]().
 		Title("How?").
