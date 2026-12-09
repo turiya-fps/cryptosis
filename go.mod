@@ -6,7 +6,7 @@ require (
 	charm.land/bubbletea/v2 v2.2.0
 	charm.land/huh/v2 v2.0.3
 	github.com/atotto/clipboard v0.1.4
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.48.0
 )
 
