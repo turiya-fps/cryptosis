@@ -578,9 +578,7 @@ func TestAddKyberSubkey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.Capabilities.PostQuantum {
-		t.Skipf("gpg %s cannot create post-quantum subkeys", info.Version)
-	}
+	gpgtest.SkipUnlessPostQuantum(t, info.Capabilities.PostQuantum, info.Version.String())
 	fpr := gpgtest.GenerateKey(t, runner.Bin(), home, "Kyber <kyber@example.org>")
 
 	added, err := runner.Run(t.Context(), AddKyberSubkeyCommand(fpr, "never"))

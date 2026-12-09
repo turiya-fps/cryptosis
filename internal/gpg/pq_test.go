@@ -20,9 +20,7 @@ func newPQRunner(t *testing.T) (*Runner, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !info.Capabilities.PostQuantum {
-		t.Skipf("gpg %s cannot encrypt post-quantum", info.Version)
-	}
+	gpgtest.SkipUnlessPostQuantum(t, info.Capabilities.PostQuantum, info.Version.String())
 	return runner, home
 }
 
@@ -212,4 +210,99 @@ func TestKyberKeygripFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The fixture key (testdata/pq/pub-pq-2.5.asc, made on gpg 2.5.24) has an
+// ed25519 primary key, a cv25519 subkey and a newer Kyber subkey.
+// pub-pq-2.5-compat.asc is its compatible export, without the Kyber subkey.
+const (
+	pqFixtureFpr       = "5242957ACBA7EA379B3A43312AD791B58AEB1CE1"
+	pqFixtureCv25519ID = "C006C6D4E40146AF"
+	pqFixtureKyberID   = "1D02F400CECE4137"
+)
+
+// TestPostQuantumFixtureImports imports the fixture key into the local gpg
+// and encrypts to its primary fingerprint, as cryptosis does for a recipient
+// it doesn't pin. Every gpg imports the compatible export; gpg 2.2 can't
+// import the full key, and gpg 2.4 imports it but encrypts to cv25519.
+func TestPostQuantumFixtureImports(t *testing.T) {
+	runner, _ := newTestRunner(t)
+	info, err := runner.Probe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// gpg 2.3 is the first to read v5 key packets, which Kyber subkeys use
+	// (GnuPG NEWS, 2.3.0: "Support v5 keys and signatures").
+	readsV5Keys := info.Version.AtLeast(Version{Major: 2, Minor: 3})
+	fullKeyEncryptsTo := ""
+	switch {
+	case info.Capabilities.PostQuantum:
+		fullKeyEncryptsTo = pqFixtureKyberID // the newest encryption subkey
+	case !info.Version.AtLeast(Version{Major: 2, Minor: 5}):
+		fullKeyEncryptsTo = pqFixtureCv25519ID // the Kyber subkey is unusable
+	default:
+		// gpg 2.5 before PQMinVersion: untested, so only encryption is checked.
+	}
+	cases := []struct {
+		name       string
+		file       string
+		imports    bool
+		encryptsTo string
+	}{
+		{"compatible export", "pub-pq-2.5-compat.asc", true, pqFixtureCv25519ID},
+		{"full key", "pub-pq-2.5.asc", readsV5Keys, fullKeyEncryptsTo},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			runner, _ := newTestRunner(t)
+			data, err := os.ReadFile("testdata/pq/" + c.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			preview, err := runner.Run(t.Context(), ImportPreviewCommand().WithStdin(bytes.NewReader(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.imports {
+				if preview.Succeeded() || !ImportFailedOnUnknownKeyVersion(preview) {
+					t.Errorf("import preview on gpg %s: exit=%d stderr=%s, want a failure on the unknown key version",
+						info.Version, preview.ExitCode, preview.Stderr)
+				}
+				return
+			}
+			if !preview.Succeeded() {
+				t.Fatalf("import preview: exit=%d stderr=%s", preview.ExitCode, preview.Stderr)
+			}
+			imported, err := runner.Run(t.Context(), ImportCommand().WithStdin(bytes.NewReader(data)))
+			if err != nil || !imported.Succeeded("IMPORT_OK") {
+				t.Fatalf("import: err=%v exit=%d stderr=%s", err, imported.ExitCode, imported.Stderr)
+			}
+
+			ciphertext := encryptOrFail(t, runner, []EncryptTo{{Fpr: pqFixtureFpr}}, "to the fixture")
+			if c.encryptsTo == "" {
+				return
+			}
+			if got, want := encryptedTo(t, runner, ciphertext), []string{c.encryptsTo}; !slices.Equal(got, want) {
+				t.Errorf("encrypted to key IDs %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// encryptedTo returns the key IDs ciphertext is encrypted to, from the
+// ENC_TO lines gpg reports even when it holds none of the secret keys.
+func encryptedTo(t *testing.T, runner *Runner, ciphertext []byte) []string {
+	t.Helper()
+	result, err := runner.Run(t.Context(), DecryptCommand().WithStdin(bytes.NewReader(ciphertext)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keyIDs []string
+	for _, line := range result.Status {
+		if line.Keyword == "ENC_TO" && len(line.Args) > 0 {
+			keyIDs = append(keyIDs, line.Args[0])
+		}
+	}
+	return keyIDs
 }
