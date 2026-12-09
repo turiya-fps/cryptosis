@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -256,4 +257,27 @@ func isUpperHex(s string) bool {
 		}
 	}
 	return true
+}
+
+// KyberKeygripFailure reports whether a secret key listing that exited 2
+// failed only because gpg can't compute the keygrip of a Kyber subkey, and
+// returns the keys holding one. gpg without Kyber support (2.4) lists such a
+// key in full, its Kyber subkey invalid, then exits 2 with no status line
+// but the generic FAILURE. Any other status line means another error.
+func KyberKeygripFailure(result Result, keys []Key) ([]Key, bool) {
+	if result.ExitCode != 2 || len(result.Status) == 0 {
+		return nil, false
+	}
+	for _, line := range result.Status {
+		if line.Keyword != "FAILURE" {
+			return nil, false
+		}
+	}
+	var unreadable []Key
+	for _, key := range keys {
+		if slices.ContainsFunc(key.Subkeys, func(sub KeyMaterial) bool { return sub.IsPostQuantum() && sub.Validity == "i" }) {
+			unreadable = append(unreadable, key)
+		}
+	}
+	return unreadable, len(unreadable) > 0
 }

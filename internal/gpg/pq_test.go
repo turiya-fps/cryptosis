@@ -3,6 +3,7 @@ package gpg
 import (
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,60 @@ func TestImportFailedOnUnknownKeyVersion(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := ImportFailedOnUnknownKeyVersion(c.r); got != c.want {
 				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// gpg 2.4 lists an own key whose public key carries a Kyber subkey in full,
+// then exits 2: it can't compute that subkey's keygrip ("Invalid public key
+// algorithm"), and its only status line is the generic FAILURE.
+func TestKyberKeygripFailure(t *testing.T) {
+	readFixture := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile("testdata/pq/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	parse := func(name string) []Key {
+		t.Helper()
+		keys, err := ParseKeys(readFixture(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return keys
+	}
+	failure := ParseStatus(readFixture("list-secret-2.4.status"))
+	withError := append(ParseStatus([]byte("[GNUPG:] ERROR keylist.getkey 1\n")), failure...)
+
+	tests := map[string]struct {
+		result Result
+		keys   []Key
+		want   []string // fingerprints of the keys reported, when tolerated
+		wantOK bool
+	}{
+		"gpg 2.4 listing with an unreadable Kyber subkey": {
+			result: Result{ExitCode: 2, Status: failure}, keys: parse("sec-2.4.colons"),
+			want: []string{"320C51D7F25394B322A4CD562D2AA118CF957715"}, wantOK: true,
+		},
+		"listing succeeded":          {result: Result{ExitCode: 0}, keys: parse("sec-2.4.colons")},
+		"another exit code":          {result: Result{ExitCode: 1, Status: failure}, keys: parse("sec-2.4.colons")},
+		"no status line":             {result: Result{ExitCode: 2}, keys: parse("sec-2.4.colons")},
+		"a specific error too":       {result: Result{ExitCode: 2, Status: withError}, keys: parse("sec-2.4.colons")},
+		"no unreadable Kyber subkey": {result: Result{ExitCode: 2, Status: failure}, keys: parse("sec-2.5.colons")},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok := KyberKeygripFailure(tc.result, tc.keys)
+
+			var fprs []string
+			for _, key := range got {
+				fprs = append(fprs, key.Fingerprint)
+			}
+			if ok != tc.wantOK || !slices.Equal(fprs, tc.want) {
+				t.Errorf("KyberKeygripFailure = %v, %v; want %v, %v", fprs, ok, tc.want, tc.wantOK)
 			}
 		})
 	}
