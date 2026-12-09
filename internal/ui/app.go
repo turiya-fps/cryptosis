@@ -7,6 +7,7 @@ package ui
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -39,11 +40,15 @@ type App struct {
 	in        io.Reader          // terminal input for the plaintext viewer
 	clipboard *clipboard.Manager // nil when clipboard support is unavailable
 	keyring   *keyring           // session cache; nil until listed or after a change
+	// pqUnreadableWarned holds the keys already warned about: gpg can't read
+	// their Kyber subkey (listSecretKeys). Once per session, as the keyring
+	// reloads after every change.
+	pqUnreadableWarned map[string]bool
 }
 
 // New returns an App writing to out.
 func New(startup Startup, out io.Writer) *App {
-	return &App{Startup: startup, out: out}
+	return &App{Startup: startup, out: newSpacingWriter(out)}
 }
 
 // SetInput sets the reader used for full-screen prompts (the main terminal).
@@ -124,11 +129,20 @@ func (a *App) showGPGVersion(ctx context.Context) error {
 	if err != nil || !ran {
 		return err
 	}
-	fmt.Fprintln(a.out, sanitize.Text(string(result.Stdout)))
+	a.printGPGOutput(string(result.Stdout))
 	return nil
 }
 
+// titleArt opens the session. Embedded rather than a string literal, as it
+// contains backquotes.
+//
+//go:embed banner.txt
+var titleArt string
+
 func (a *App) printBanner() {
+	if !a.Config.AccessibleMode { // a screen reader would spell the art out
+		fmt.Fprintln(a.out, titleArt)
+	}
 	fmt.Fprintf(a.out, "cryptosis %s\n", a.AppVersion)
 	fmt.Fprintf(a.out, "gpg:    %s (%s)\n", sanitize.Line(a.GPG.Bin), a.GPG.Version)
 	fmt.Fprintf(a.out, "config: %s\n", sanitize.Line(a.ConfigPath))
@@ -157,6 +171,10 @@ func fileAccessHint(goos string, err error) string {
 		"System Settings → Privacy & Security → Files & Folders)"
 }
 
-func (a *App) newForm(groups ...*huh.Group) *huh.Form {
-	return huh.NewForm(groups...).WithAccessible(a.Config.AccessibleMode)
+// newForm starts every prompt after a blank line, apart from the output
+// before it.
+func (a *App) newForm(groups ...*huh.Group) prompt {
+	a.blankLine()
+	accessible := a.Config.AccessibleMode
+	return prompt{Form: huh.NewForm(groups...).WithAccessible(accessible), out: a.out, accessible: accessible}
 }
