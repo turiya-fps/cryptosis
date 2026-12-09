@@ -8,11 +8,12 @@ cryptosis implements no cryptography: every operation runs the system `gpg`, sho
 - **Encrypt & decrypt:** pasted text, clipboard, any file (binary, large files streamed), or a file picked from your PGP directory; optional signing; signatures reported on decrypt
 - **Sign & verify:** detached, cleartext or inline signatures
 - **Keyserver / WKD:** fetch, search, publish
+- **Post-quantum:** Kyber encryption subkeys where gpg supports them (see [below](#post-quantum-encryption))
 
 ## Requirements
 
 - Linux or macOS, amd64/arm64
-- GnuPG ≥ 2.2.17 with a working pinentry
+- GnuPG ≥ 2.2.17 with a working pinentry; post-quantum encryption needs ≥ 2.5.14
 - Clipboard: `pbcopy`, `wl-copy`, `xclip` or `xsel`
 
 ## Install
@@ -58,14 +59,25 @@ The sha256 check proves integrity only. Authenticity needs [cosign](https://docs
 
 ## Usage
 
-Run `cryptosis` in a terminal (piped I/O is refused). Settings live in `~/.config/cryptosis/config.json` (or `$XDG_CONFIG_HOME`): keyserver (default keys.openpgp.org), clipboard auto-clear, key defaults, armor, accessible mode, PGP file directory (browsed from Encrypt & decrypt, where dotfiles and symlinks are not listed; default folder for key exports, revocation certificates and saved results).
+Run `cryptosis` in a terminal (piped I/O is refused). Settings live in `~/.config/cryptosis/config.json` (or `$XDG_CONFIG_HOME`): keyserver (default keys.openpgp.org), clipboard auto-clear, key defaults, armor, accessible mode, PGP file directory (browsed from Encrypt & decrypt, where dotfiles and symlinks are not listed; default folder for key exports, revocation certificates and saved results), and whether every recipient must have a post-quantum subkey (`requirePostQuantumRecipients`, off).
+
+## Post-quantum encryption
+
+Ciphertext recorded today could be decrypted by a future quantum computer. GnuPG ≥ 2.5.14 adds composite Kyber + X25519 encryption subkeys (`ky768_cv25519`); cryptosis uses them wherever it can. This protects encryption only: GnuPG has no post-quantum signatures.
+
+- **Check:** main menu → *gpg & post-quantum* shows whether your gpg supports it and which of your keys have a post-quantum subkey.
+- **Get it** (as of 2026-12): macOS `brew upgrade gnupg` (GPG Suite ships 2.2); Alpine edge; Debian, Ubuntu, Fedora and Arch have no 2.5 package yet, so build from the signed source on gnupg.org, or wait. Passphrase (symmetric) encryption is AES-256 and already resists quantum attacks.
+- **Keys:** new keys get a post-quantum subkey next to the X25519 one. For an existing key, use *Add post-quantum subkey* (fingerprint unchanged), then re-publish it. keys.openpgp.org strips post-quantum subkeys, so share the key by WKD or export.
+- **Encrypting:** a recipient's post-quantum subkey is used even when a newer classical one exists; recipients without one get classical encryption, and the preview lists who gets which. `requirePostQuantumRecipients` refuses unless every recipient, you included, has a valid post-quantum subkey.
+- **Older gpg:** gpg 2.4 encrypts to such keys with the classical subkey, and a secret key restored there loses its post-quantum subkey; gpg 2.2 can't import them. Exporting or showing a public key offers a compatible version without the post-quantum subkey.
+- **Interop:** GnuPG follows LibrePGP, not RFC 9980. Sequoia, OpenPGP.js and Proton can't use these subkeys.
 
 ## Security model
 
 Goal: no more attack surface than typing the gpg commands yourself. Trusted: gpg, gpg-agent, pinentry, OS, your account.
 
 - No shell; typed operations only; positional args after `--`
-- Every command previewed; secret export/delete need the typed fingerprint
+- Every command previewed, including post-quantum subkey pins (`--recipient <fpr>!`) and `--require-pqc-encryption`; secret export/delete need the typed fingerprint
 - Warns on risky `gpg.conf` options (`always-trust`, `encrypt-to`, `pinentry-mode loopback`…)
 - Untrusted text (UIDs, keyserver data, plaintext) stripped of control/ANSI/bidi characters; plaintext shown on a cleared alt-screen
 - Imports: read once, previewed with `show-only`, same bytes imported; fetched keys must match the fingerprint or email asked for
@@ -86,6 +98,8 @@ Vulnerabilities: see [SECURITY.md](SECURITY.md).
 - **pinentry "Required environment variable not set":** no terminfo for `$TERM`; install it or use `TERM=xterm-256color`.
 - **No passphrase prompt on macOS:** pinentry-mac saved it in Keychain; remove it there.
 - **keys.openpgp.org key "no user ID":** owner hasn't verified their address; get the key from them.
+- **Post-quantum subkey missing after publishing:** keys.openpgp.org strips it; use WKD or send an export.
+- **gpg 2.4 "error computing a keygrip":** one of your keys has a post-quantum subkey (added on gpg 2.5). cryptosis warns and carries on; upgrade gpg to use the subkey.
 
 ## Development
 
