@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -298,5 +299,67 @@ func TestPrintImportResultFlagsKeysMissingFromPreview(t *testing.T) {
 	}
 	if !strings.Contains(printed, "Processed 2: 2 new") {
 		t.Errorf("summary missing:\n%s", printed)
+	}
+}
+
+// fakeGPG24 is a gpg that replays gpg 2.4's listings of a keyring holding an
+// own key whose public key has a Kyber subkey: the secret listing is complete
+// but exits 2 with only the generic FAILURE status.
+func fakeGPG24(t *testing.T) *gpg.Runner {
+	t.Helper()
+	fixture := func(name string) string {
+		path, err := filepath.Abs("../gpg/testdata/pq/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"*--list-secret-keys*) cat '" + fixture("sec-2.4.colons") + "'; cat '" + fixture("list-secret-2.4.status") + "' >&3; exit 2 ;;\n" +
+		"*--list-keys*) cat '" + fixture("pub-2.4.colons") + "' ;;\n" +
+		"*) exit 1 ;;\n" +
+		"esac\n"
+	bin := filepath.Join(t.TempDir(), "gpg")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := gpg.NewRunner(bin, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
+}
+
+func TestLoadKeyringToleratesKyberKeygripFailure(t *testing.T) {
+	const ownFpr = "320C51D7F25394B322A4CD562D2AA118CF957715"
+	tests := map[string]struct {
+		pqCapable bool
+		wantErr   error
+	}{
+		"gpg without post-quantum lists the keyring": {pqCapable: false},
+		"a PQ-capable gpg has no such excuse":        {pqCapable: true, wantErr: errGPGFailed},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			out := &bytes.Buffer{}
+			app := New(Startup{Runner: fakeGPG24(t), Config: config.Default()}, out)
+			app.GPG.Capabilities.PostQuantum = tc.pqCapable
+
+			ring, err := app.loadKeyring(t.Context())
+
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("loadKeyring error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				return
+			}
+			if !ring.hasSecret[ownFpr] {
+				t.Errorf("own key %s not marked secret", ownFpr)
+			}
+			if !strings.Contains(out.String(), "can't read the post-quantum subkey of PQ Test <pq@example.org>") {
+				t.Errorf("no warning naming the key:\n%s", out.String())
+			}
+		})
 	}
 }

@@ -111,11 +111,41 @@ func (a *App) loadKeyring(ctx context.Context) (*keyring, error) {
 func (a *App) invalidateKeyring() { a.keyring = nil }
 
 func (a *App) listKeys(ctx context.Context, secret bool) ([]gpg.Key, error) {
-	listing, err := a.runReadOnly(ctx, gpg.ListKeysCommand(secret))
+	if secret {
+		return a.listSecretKeys(ctx)
+	}
+	listing, err := a.runReadOnly(ctx, gpg.ListKeysCommand(false))
 	if err != nil {
 		return nil, err
 	}
 	return gpg.ParseKeys(listing.Stdout)
+}
+
+// listSecretKeys lists the own keys. gpg without post-quantum support fails
+// the listing when an own key's public key has a Kyber subkey (fetched after
+// adding it on gpg 2.5), though it lists every key: that failure alone is
+// accepted with a warning, so the keyring stays usable.
+func (a *App) listSecretKeys(ctx context.Context) ([]gpg.Key, error) {
+	cmd := gpg.ListKeysCommand(true)
+	a.printReadOnly(cmd)
+	result, err := a.Runner.Run(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	keys, parseErr := gpg.ParseKeys(result.Stdout)
+	if result.ExitCode == 0 {
+		return keys, parseErr
+	}
+	unreadable, tolerated := gpg.KyberKeygripFailure(result, keys)
+	if parseErr != nil || a.GPG.Capabilities.PostQuantum || !tolerated {
+		a.printGPGFailure(result)
+		return nil, errGPGFailed
+	}
+	for _, key := range unreadable {
+		fmt.Fprintf(a.out, "warning: gpg %s can't read the post-quantum subkey of %s (%s); gpg %s or newer can.\n",
+			a.GPG.Version, primaryUserID(key), key.KeyID, gpg.PQMinVersion)
+	}
+	return keys, nil
 }
 
 func (a *App) readOwnertrust(ctx context.Context) (map[string]gpg.Ownertrust, error) {
@@ -126,10 +156,15 @@ func (a *App) readOwnertrust(ctx context.Context) (map[string]gpg.Ownertrust, er
 	return gpg.ParseOwnertrustExport(exported.Stdout), nil
 }
 
+// printReadOnly shows a read-only command as it runs.
+func (a *App) printReadOnly(cmd gpg.Command) {
+	fmt.Fprintf(a.out, "%s: %s\n", cmd.Label(), a.Runner.Preview(cmd))
+}
+
 // runReadOnly shows and runs a command that cannot change anything, without
 // asking for confirmation.
 func (a *App) runReadOnly(ctx context.Context, cmd gpg.Command) (gpg.Result, error) {
-	fmt.Fprintf(a.out, "%s: %s\n", cmd.Label(), a.Runner.Preview(cmd))
+	a.printReadOnly(cmd)
 	result, err := a.Runner.Run(ctx, cmd)
 	if err != nil {
 		return result, err
