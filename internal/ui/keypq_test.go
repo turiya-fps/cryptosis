@@ -228,9 +228,7 @@ func findKey(t *testing.T, app *App, fpr string) gpg.Key {
 
 func TestFinishNewKeyAddsNewestKyberSubkey(t *testing.T) {
 	app, _ := probedTestApp(t)
-	if !app.GPG.Capabilities.PostQuantum {
-		t.Skipf("gpg %s cannot encrypt post-quantum", app.GPG.Version)
-	}
+	gpgtest.SkipUnlessPostQuantum(t, app.GPG.Capabilities.PostQuantum, app.GPG.Version.String())
 	app.Config.SubkeyExpiryMatchesPrimary = true
 	fpr := newKeyThroughRunner(t, app, "2y")
 

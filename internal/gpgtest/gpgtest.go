@@ -27,6 +27,20 @@ func Binary(t testing.TB) string {
 	return abs
 }
 
+// SkipUnlessPostQuantum skips the test unless gpg (at version) can encrypt
+// post-quantum. With CRYPTOSIS_TEST_PQ=require it fails instead, so a CI job
+// whose gpg must support post-quantum can't pass by skipping these tests.
+func SkipUnlessPostQuantum(t testing.TB, capable bool, version string) {
+	t.Helper()
+	if capable {
+		return
+	}
+	if os.Getenv("CRYPTOSIS_TEST_PQ") == "require" {
+		t.Fatalf("gpg %s cannot encrypt post-quantum, but CRYPTOSIS_TEST_PQ=require", version)
+	}
+	t.Skipf("gpg %s cannot encrypt post-quantum", version)
+}
+
 // NewHome creates an empty gpg home directory and stops its agent on cleanup.
 // It lives under /tmp because agent socket paths are limited to ~100 bytes,
 // which t.TempDir on macOS easily exceeds.
