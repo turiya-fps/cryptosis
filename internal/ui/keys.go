@@ -73,8 +73,10 @@ func (a *App) dispatchKeys(ctx context.Context, choice keysMenuItem) error {
 	case keysList:
 		return a.browseKeys(ctx)
 	case keysGenerate:
+		a.printHeading("Generate a new key")
 		return a.generateKey(ctx)
 	case keysImport:
+		a.printHeading("Import keys")
 		return a.importKeys(ctx)
 	default:
 		return nil
@@ -142,6 +144,13 @@ func (a *App) listSecretKeys(ctx context.Context) ([]gpg.Key, error) {
 		return nil, errGPGFailed
 	}
 	for _, key := range unreadable {
+		if a.pqUnreadableWarned[key.Fingerprint] {
+			continue
+		}
+		if a.pqUnreadableWarned == nil {
+			a.pqUnreadableWarned = map[string]bool{}
+		}
+		a.pqUnreadableWarned[key.Fingerprint] = true
 		fmt.Fprintf(a.out, "warning: gpg %s can't read the post-quantum subkey of %s (%s); gpg %s or newer can.\n",
 			a.GPG.Version, primaryUserID(key), key.KeyID, gpg.PQMinVersion)
 	}
@@ -158,7 +167,7 @@ func (a *App) readOwnertrust(ctx context.Context) (map[string]gpg.Ownertrust, er
 
 // printReadOnly shows a read-only command as it runs.
 func (a *App) printReadOnly(cmd gpg.Command) {
-	fmt.Fprintf(a.out, "%s: %s\n", cmd.Label(), a.Runner.Preview(cmd))
+	fmt.Fprintf(a.out, "  ran: %s   %s\n", cmd.Label(), a.Runner.Preview(cmd))
 }
 
 // runReadOnly shows and runs a command that cannot change anything, without
@@ -179,10 +188,12 @@ func (a *App) runReadOnly(ctx context.Context, cmd gpg.Command) (gpg.Result, err
 // browseKeys lists keys and opens the chosen one until the user goes back.
 func (a *App) browseKeys(ctx context.Context) error {
 	for {
+		a.printHeading("Keys")
 		ring, err := a.loadKeyring(ctx)
 		if err != nil {
 			return err
 		}
+		a.blankLine()
 		renderKeyTable(a.out, ring, time.Now())
 		if len(ring.keys) == 0 {
 			return nil
@@ -278,20 +289,28 @@ func (a *App) keyActionOptions(key gpg.Key, hasSecret bool, now time.Time) []huh
 func (a *App) runKeyAction(ctx context.Context, action keyAction, key gpg.Key, hasSecret bool) error {
 	switch action {
 	case actionShowPublic:
+		a.printHeading("Show public key")
 		return a.showPublicKey(ctx, key)
 	case actionExportPublic:
+		a.printHeading("Export public key")
 		return a.exportKey(ctx, key, false)
 	case actionExportSecret:
+		a.printHeading("Export secret key")
 		return a.exportKey(ctx, key, true)
 	case actionSetExpiry:
+		a.printHeading("Change expiry")
 		return a.changeExpiry(ctx, key)
 	case actionAddPQSubkey:
+		a.printHeading("Add post-quantum subkey")
 		return a.addPostQuantumSubkey(ctx, key)
 	case actionSetOwnertrust:
+		a.printHeading("Set owner trust")
 		return a.setOwnertrust(ctx, key)
 	case actionGenRevoke:
+		a.printHeading("Create revocation certificate")
 		return a.createRevocationCertificate(ctx, key)
 	case actionDelete:
+		a.printHeading("Delete key")
 		return a.deleteKey(ctx, key, hasSecret)
 	default:
 		return nil

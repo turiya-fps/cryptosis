@@ -363,3 +363,21 @@ func TestLoadKeyringToleratesKyberKeygripFailure(t *testing.T) {
 		})
 	}
 }
+
+// The keyring reloads after every change; the warning about an unreadable
+// Kyber subkey is shown once per session, not on each reload.
+func TestKyberKeygripWarningOncePerSession(t *testing.T) {
+	out := &bytes.Buffer{}
+	app := New(Startup{Runner: fakeGPG24(t), Config: config.Default()}, out)
+
+	for range 3 {
+		app.invalidateKeyring()
+		if _, err := app.loadKeyring(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := strings.Count(out.String(), "can't read the post-quantum subkey"); got != 1 {
+		t.Errorf("warning printed %d times, want 1:\n%s", got, out.String())
+	}
+}
