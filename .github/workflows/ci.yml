@@ -56,9 +56,31 @@ jobs:
         run: brew install gnupg
       - run: gpg --version | head -1
       - run: go test -race ./...
+        env:
+          # Homebrew gnupg supports post-quantum: fail its tests rather than skip them.
+          CRYPTOSIS_TEST_PQ: ${{ matrix.os == 'macos-15' && 'require' || '' }}
       - name: Fuzz (short)
         if: matrix.os == 'ubuntu-24.04'
         run: make fuzz FUZZTIME=10s
+
+  # gpg 2.5 from Alpine edge: post-quantum tests on Linux, failing rather than
+  # skipping. The image tag follows go.mod's go version.
+  test-gpg-edge:
+    runs-on: ubuntu-24.04
+    container: golang:1.26-alpine@sha256:7092ef53ed1c692a612acc4547cd4f7779deff8936f5e12bd0da12e61fc06b95
+    env:
+      CGO_ENABLED: "1" # for -race
+      CRYPTOSIS_TEST_PQ: require
+    steps:
+      - name: Install gpg and the race detector's toolchain
+        run: |
+          apk add --no-cache gcc musl-dev
+          apk add --no-cache gnupg --repository https://dl-cdn.alpinelinux.org/alpine/edge/main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: gpg --version | head -1
+      - run: go test -race ./...
 
   # Keeps .goreleaser.yaml valid between releases (no signing, no publishing).
   release-snapshot:
