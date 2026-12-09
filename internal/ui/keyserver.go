@@ -62,12 +62,16 @@ func (a *App) chooseKeyserverMenu() (keyserverMenuItem, error) {
 func (a *App) dispatchKeyserver(ctx context.Context, choice keyserverMenuItem) error {
 	switch choice {
 	case ksFetchEmail:
+		a.printHeading("Fetch a key by email")
 		return a.fetchKeyByEmail(ctx)
 	case ksFetchFingerprint:
+		a.printHeading("Fetch a key by fingerprint or key ID")
 		return a.fetchKeyByFingerprint(ctx, "")
 	case ksSearch:
+		a.printHeading("Search the keyserver")
 		return a.searchKeyserver(ctx)
 	case ksPublish:
+		a.printHeading("Publish a public key")
 		return a.publishKey(ctx)
 	default:
 		return nil

@@ -128,7 +128,7 @@ func postQuantumCapability(info gpg.Info) string {
 // use, whether it can encrypt post-quantum, the Kyber subkey state of each
 // own key and, when gpg can't, how to upgrade.
 func renderPostQuantumStatus(w io.Writer, info gpg.Info, ring *keyring, now time.Time) {
-	fmt.Fprintf(w, "\ngpg: %s (%s)\nPost-quantum: %s\n\n", sanitize.Line(info.Bin), info.Version, postQuantumCapability(info))
+	fmt.Fprintf(w, "gpg: %s (%s)\nPost-quantum: %s\n\n", sanitize.Line(info.Bin), info.Version, postQuantumCapability(info))
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	own := 0
 	for _, key := range ring.keys {
@@ -146,7 +146,6 @@ func renderPostQuantumStatus(w io.Writer, info gpg.Info, ring *keyring, now time
 	if !info.Capabilities.PostQuantum {
 		fmt.Fprintf(w, "\n%s\n", pqUpgradeText)
 	}
-	fmt.Fprintln(w)
 }
 
 // pqKeyAction is an action on one own key from the gpg & post-quantum screen.
@@ -185,17 +184,20 @@ const pqScreenVersion = "version"
 // of an own key to act on, or the gpg --version output.
 func (a *App) runPostQuantum(ctx context.Context) error {
 	for {
+		a.printHeading("gpg & post-quantum")
 		ring, err := a.loadKeyring(ctx)
 		if err != nil {
 			return err
 		}
 		now := time.Now()
+		a.blankLine()
 		renderPostQuantumStatus(a.out, a.GPG, ring, now)
 		choice, err := a.choosePostQuantumTarget(ring)
 		if err != nil || choice == "" {
 			return ignoreAbort(err)
 		}
 		if choice == pqScreenVersion {
+			a.printHeading("gpg --version")
 			err = a.showGPGVersion(ctx)
 		} else if key, found := ring.find(choice); found {
 			err = a.runPostQuantumKeyAction(ctx, key, now)
@@ -236,8 +238,10 @@ func (a *App) runPostQuantumKeyAction(ctx context.Context, key gpg.Key, now time
 	}
 	switch action {
 	case pqActionAddSubkey:
+		a.printHeading("Add post-quantum subkey")
 		return a.addPostQuantumSubkey(ctx, key)
 	case pqActionRepublish:
+		a.printHeading("Re-publish the key")
 		return a.publishKeyFpr(ctx, key.Fingerprint)
 	default:
 		return nil

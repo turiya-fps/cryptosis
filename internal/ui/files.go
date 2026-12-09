@@ -58,8 +58,10 @@ func (a *App) chooseFilesMenu() (filesMenuItem, error) {
 func (a *App) dispatchFiles(ctx context.Context, choice filesMenuItem) error {
 	switch choice {
 	case filesSign:
+		a.printHeading("Sign a file")
 		return a.signFile(ctx)
 	default:
+		a.printHeading("Verify a file or signature")
 		return a.verifyFile(ctx)
 	}
 }

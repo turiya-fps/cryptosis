@@ -69,8 +69,10 @@ func (a *App) chooseCryptMenu() (cryptMenuItem, error) {
 func (a *App) dispatchCrypt(ctx context.Context, choice cryptMenuItem) error {
 	switch choice {
 	case cryptEncrypt:
+		a.printHeading("Encrypt")
 		return a.encrypt(ctx)
 	default:
+		a.printHeading("Decrypt")
 		return a.decrypt(ctx)
 	}
 }
