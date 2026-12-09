@@ -9,6 +9,7 @@ testdata/fuzz/**/corpus-tmp/
 *.gpg
 *.pgp
 *.asc
+!internal/gpg/testdata/pq/*.asc
 *.sig
 .gnupg/
 .claude/settings.local.json
