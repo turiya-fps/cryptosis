@@ -8,7 +8,6 @@ import (
 	"charm.land/huh/v2"
 
 	"github.com/turiya-fps/cryptosis/internal/gpg"
-	"github.com/turiya-fps/cryptosis/internal/sanitize"
 )
 
 // confirmAndRun prints the exact gpg command, asks for confirmation (default
@@ -38,7 +37,8 @@ func (a *App) confirmAndRun(ctx context.Context, cmd gpg.Command) (result gpg.Re
 // printPreview writes the command as plain text: huh would wrap or restyle it.
 // QuoteArgv output is terminal-safe and pastes back into a shell unchanged.
 func (a *App) printPreview(cmd gpg.Command) {
-	fmt.Fprintf(a.out, "\n%s\n\n  %s\n\n", cmd.Label(), a.Runner.Preview(cmd))
+	a.blankLine()
+	fmt.Fprintf(a.out, "%s\n\n  %s\n", cmd.Label(), a.Runner.Preview(cmd))
 	hasConfigWarnings := len(a.ConfigWarnings) > 0
 	if hasConfigWarnings {
 		fmt.Fprintln(a.out, "Note: your gpg.conf settings shown at startup also apply.")
@@ -47,9 +47,7 @@ func (a *App) printPreview(cmd gpg.Command) {
 
 func (a *App) printGPGFailure(result gpg.Result) {
 	fmt.Fprintf(a.out, "gpg failed (exit code %d)\n", result.ExitCode)
-	if len(result.Stderr) > 0 {
-		fmt.Fprintln(a.out, sanitize.Text(string(result.Stderr)))
-	}
+	a.printGPGOutput(string(result.Stderr))
 	if result.Status.HasErrorCode(gpg.ErrMissingEnvvar) {
 		fmt.Fprintln(a.out, missingEnvvarHint)
 	}
