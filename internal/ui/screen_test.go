@@ -1,0 +1,132 @@
+package ui
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/turiya-fps/cryptosis/internal/config"
+	"github.com/turiya-fps/cryptosis/internal/gpg"
+	"github.com/turiya-fps/cryptosis/internal/screen"
+)
+
+const (
+	enterAlt    = "\x1b[?1049h\x1b[H\x1b[2J"
+	leaveAlt    = "\x1b[H\x1b[2J\x1b[?1049l"
+	clearScreen = "\x1b[H\x1b[2J"
+)
+
+// newSessionApp returns an App in a session on the alternate screen, whose
+// terminal output is the returned buffer.
+func newSessionApp(t *testing.T, runner *gpg.Runner) (*App, *bytes.Buffer) {
+	t.Helper()
+	var out bytes.Buffer
+	scr := screen.New(&out, nil)
+	scr.Enter()
+	configDir := t.TempDir()
+	if err := os.Chmod(configDir, 0o700); err != nil { // config.Save refuses a group-writable dir
+		t.Fatal(err)
+	}
+	app := New(Startup{Runner: runner, Config: config.Default(), ConfigPath: filepath.Join(configDir, "config.json")}, scr)
+	app.SetScreen(scr)
+	return app, &out
+}
+
+// The alternate screen cannot nest: in a session already on it, the viewer
+// clears the screen before and after the text instead.
+func TestShowOnScreenInSessionClearsInsteadOfNesting(t *testing.T) {
+	app, out := newSessionApp(t, nil)
+	app.SetInput(strings.NewReader("\n"))
+
+	if err := app.showOnScreen("secret line\n", "Decrypted:"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := enterAlt + clearScreen + "Decrypted:\n\nsecret line\n\n" +
+		"\n[sanitized view; control characters removed — press Enter to clear]" + clearScreen
+	if got := out.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+// Turning accessible mode on leaves the alternate screen at once, so a
+// screen reader reads the normal screen; turning it off enters it again.
+func TestAccessibleModeSwitchesScreens(t *testing.T) {
+	app, out := newSessionApp(t, nil)
+	on := app.Config
+	on.AccessibleMode = true
+	off := on
+	off.AccessibleMode = false
+	other := off
+	other.ArmorFiles = !other.ArmorFiles
+
+	steps := []struct {
+		name       string
+		config     config.Config
+		want       string
+		wantActive bool
+	}{
+		{"on", on, leaveAlt + "Saved.\n", false},
+		{"off", off, enterAlt + "Saved.\n", true},
+		{"other setting", other, "Saved.\n", true},
+	}
+	for _, step := range steps {
+		out.Reset()
+
+		if err := app.saveConfig(step.config); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+
+		if got := out.String(); got != step.want {
+			t.Errorf("%s: output = %q, want %q", step.name, got, step.want)
+		}
+		if got := app.screen.Active(); got != step.wantActive {
+			t.Errorf("%s: on the alternate screen = %v, want %v", step.name, got, step.wantActive)
+		}
+	}
+}
+
+// A curses pinentry closing switches the terminal back to the normal
+// screen (endwin), so after it the session enters the alternate screen again.
+func TestRunGPGReentersAfterCursesPinentry(t *testing.T) {
+	tests := []struct {
+		flavor string
+		want   string
+	}{
+		{"curses", enterAlt + enterAlt},
+		{"gnome3:curses", enterAlt + enterAlt},
+		{"gnome3", enterAlt},
+	}
+	for _, tt := range tests {
+		t.Run(tt.flavor, func(t *testing.T) {
+			app, out := newSessionApp(t, fakePinentryGPG(t, tt.flavor))
+
+			result, err := app.runGPG(t.Context(), gpg.VersionCommand())
+
+			if err != nil || result.ExitCode != 0 {
+				t.Fatalf("runGPG = exit %d, %v", result.ExitCode, err)
+			}
+			if got := out.String(); got != tt.want {
+				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// fakePinentryGPG is a gpg that reports launching a pinentry of the given
+// flavor, as gpg does on its status fd (3).
+func fakePinentryGPG(t *testing.T, flavor string) *gpg.Runner {
+	t.Helper()
+	script := "#!/bin/sh\necho '[GNUPG:] PINENTRY_LAUNCHED 4242 " + flavor + " 1.3.1 /dev/pts/3 -' >&3\n"
+	bin := filepath.Join(t.TempDir(), "gpg")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner, err := gpg.NewRunner(bin, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
+}

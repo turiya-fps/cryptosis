@@ -130,9 +130,28 @@ func (a *App) saveConfig(updated config.Config) error {
 	if err := config.Save(a.ConfigPath, updated); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
+	switchScreen := updated.AccessibleMode != a.Config.AccessibleMode
 	a.Config = updated
+	if switchScreen {
+		a.followAccessibleMode()
+	}
 	fmt.Fprintln(a.out, "Saved.")
 	return nil
+}
+
+// followAccessibleMode switches screens at once: accessible mode runs on the
+// normal screen, which a screen reader follows, and otherwise the session
+// runs on the alternate one. Turning it on drops the session's output so far
+// from view.
+func (a *App) followAccessibleMode() {
+	if a.screen == nil {
+		return
+	}
+	if a.Config.AccessibleMode {
+		a.screen.Leave()
+	} else {
+		a.screen.Enter()
+	}
 }
 
 // inputString asks for one line of text; validate may be nil (huh's

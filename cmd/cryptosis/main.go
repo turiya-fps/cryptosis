@@ -14,6 +14,7 @@ import (
 	"github.com/turiya-fps/cryptosis/internal/config"
 	"github.com/turiya-fps/cryptosis/internal/gpg"
 	"github.com/turiya-fps/cryptosis/internal/sanitize"
+	"github.com/turiya-fps/cryptosis/internal/screen"
 	"github.com/turiya-fps/cryptosis/internal/ui"
 )
 
@@ -52,11 +53,17 @@ func run() int {
 	}
 	manager := clipboard.NewManager()
 	defer manager.Flush() // clear anything still pending at exit
-	app := ui.New(start, os.Stdout)
+	// The session leaves nothing in the terminal; a signal exit skips the
+	// defer above, so the screen flushes the clipboard itself.
+	terminal := screen.New(os.Stdout, manager.Flush)
+	app := ui.New(start, terminal)
 	app.SetInput(os.Stdin)
 	app.SetClipboard(manager)
-	if err := app.Run(ctx); err != nil {
-		return fail(err)
+	app.SetScreen(terminal)
+	// Accessible mode stays on the normal screen, which a screen reader follows.
+	err = terminal.Session(!start.Config.AccessibleMode, func() error { return app.Run(ctx) })
+	if err != nil {
+		return fail(err) // after leaving the alternate screen, so it stays visible
 	}
 	return 0
 }

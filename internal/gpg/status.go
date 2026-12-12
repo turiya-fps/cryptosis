@@ -75,3 +75,31 @@ func (s Statuses) HasErrorCode(code string) bool {
 	}
 	return false
 }
+
+// screenlessPinentry reports whether a pinentry flavor (GETINFO flavor,
+// gnupg doc/DETAILS PINENTRY_LAUNCHED) is known not to switch the
+// terminal's screen: GUI pinentries, and pinentry-tty, which prompts inline.
+func screenlessPinentry(flavor string) bool {
+	switch flavor {
+	case "gtk2", "gtk", "gnome3", "qt", "qt4", "qt5", "qt6", "tqt", "fltk", "efl", "w32", "mac", "emacs", "tty":
+		return true
+	}
+	return false
+}
+
+// CursesPinentry reports whether gpg launched a pinentry that may be
+// curses: curses itself, a GUI one fallen back to curses (flavor
+// "<name>:curses"), or one whose flavor is unknown, such as a pinentry run
+// by the bare name "pinentry". Closing a curses pinentry switches the
+// terminal back to its normal screen (endwin), so unknown counts as curses.
+func (s Statuses) CursesPinentry() bool {
+	for _, line := range s {
+		if line.Keyword != "PINENTRY_LAUNCHED" {
+			continue
+		}
+		if len(line.Args) < 2 || !screenlessPinentry(line.Args[1]) {
+			return true
+		}
+	}
+	return false
+}

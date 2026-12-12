@@ -20,6 +20,7 @@ import (
 	"github.com/turiya-fps/cryptosis/internal/config"
 	"github.com/turiya-fps/cryptosis/internal/gpg"
 	"github.com/turiya-fps/cryptosis/internal/sanitize"
+	"github.com/turiya-fps/cryptosis/internal/screen"
 )
 
 // Startup is everything detected before the menu opens.
@@ -39,6 +40,7 @@ type App struct {
 	out       io.Writer
 	in        io.Reader          // terminal input for the plaintext viewer
 	clipboard *clipboard.Manager // nil when clipboard support is unavailable
+	screen    *screen.Screen     // the session's terminal; nil in tests
 	keyring   *keyring           // session cache; nil until listed or after a change
 	// pqUnreadableWarned holds the keys already warned about: gpg can't read
 	// their Kyber subkey (listSecretKeys). Once per session, as the keyring
@@ -56,6 +58,10 @@ func (a *App) SetInput(in io.Reader) { a.in = in }
 
 // SetClipboard enables clipboard input and output.
 func (a *App) SetClipboard(manager *clipboard.Manager) { a.clipboard = manager }
+
+// SetScreen sets the session's terminal: forms and gpg runs then finish
+// before a signal ends the session, and the screen follows accessible mode.
+func (a *App) SetScreen(s *screen.Screen) { a.screen = s }
 
 type menuItem int
 
@@ -176,5 +182,5 @@ func fileAccessHint(goos string, err error) string {
 func (a *App) newForm(groups ...*huh.Group) prompt {
 	a.blankLine()
 	accessible := a.Config.AccessibleMode
-	return prompt{Form: huh.NewForm(groups...).WithAccessible(accessible), out: a.out, accessible: accessible}
+	return prompt{Form: huh.NewForm(groups...).WithAccessible(accessible), out: a.out, accessible: accessible, screen: a.screen}
 }

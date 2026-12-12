@@ -130,7 +130,7 @@ func (a *App) listKeys(ctx context.Context, secret bool) ([]gpg.Key, error) {
 func (a *App) listSecretKeys(ctx context.Context) ([]gpg.Key, error) {
 	cmd := gpg.ListKeysCommand(true)
 	a.printReadOnly(cmd)
-	result, err := a.Runner.Run(ctx, cmd)
+	result, err := a.runGPG(ctx, cmd)
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +174,7 @@ func (a *App) printReadOnly(cmd gpg.Command) {
 // asking for confirmation.
 func (a *App) runReadOnly(ctx context.Context, cmd gpg.Command) (gpg.Result, error) {
 	a.printReadOnly(cmd)
-	result, err := a.Runner.Run(ctx, cmd)
+	result, err := a.runGPG(ctx, cmd)
 	if err != nil {
 		return result, err
 	}

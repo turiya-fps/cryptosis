@@ -31,6 +31,8 @@ type Screen struct {
 	active bool // on the alternate screen
 	// cancel is set while a foreground operation runs.
 	cancel context.CancelFunc
+	// ownsInterrupt: the running operation handles SIGINT itself.
+	ownsInterrupt bool
 	// pending is a SIGTERM or SIGHUP received during a foreground operation:
 	// the session exits by it once the caller has unwound.
 	pending os.Signal
@@ -62,13 +64,24 @@ func (s *Screen) Session(onAlt bool, fn func() error) error {
 	return err
 }
 
-// Foreground runs fn, a form or a gpg run, which handles SIGINT itself.
-// A SIGTERM or SIGHUP meanwhile cancels fn's context instead of exiting at
-// once, so the caller unwinds and its cleanup runs (an aborted temp file
+// Foreground runs fn, such as a form, which must finish before the session
+// exits. An exit signal meanwhile cancels fn's context instead of exiting
+// at once, so the caller unwinds and its cleanup runs (an aborted temp file
 // must not stay on disk, nor a form leave the terminal in raw mode). The
-// session then exits by that signal at the next Foreground, or when Session
-// returns. Not to be nested.
+// session then exits by that signal at the next foreground operation, or
+// when Session returns. Not to be nested.
 func (s *Screen) Foreground(ctx context.Context, fn func(context.Context) error) error {
+	return s.foreground(ctx, false, fn)
+}
+
+// ForegroundCommand is Foreground for a command that handles SIGINT itself,
+// such as a gpg run, whose forwarder cancels the pinentry: SIGINT is left
+// to it, and only SIGTERM and SIGHUP cancel fn.
+func (s *Screen) ForegroundCommand(ctx context.Context, fn func(context.Context) error) error {
+	return s.foreground(ctx, true, fn)
+}
+
+func (s *Screen) foreground(ctx context.Context, ownsInterrupt bool, fn func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.mu.Lock()
@@ -79,11 +92,11 @@ func (s *Screen) Foreground(ctx context.Context, fn func(context.Context) error)
 		s.mu.Unlock()
 		panic("screen: nested Foreground")
 	}
-	s.cancel = cancel
+	s.cancel, s.ownsInterrupt = cancel, ownsInterrupt
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		s.cancel = nil
+		s.cancel, s.ownsInterrupt = nil, false
 		s.mu.Unlock()
 	}()
 	return fn(ctx)
@@ -127,9 +140,8 @@ func (s *Screen) handle(sig os.Signal) {
 	if s.cancel == nil {
 		s.exitLocked(sig)
 	}
-	// SIGINT is the foreground operation's: bubbletea aborts the form, the
-	// gpg forwarder cancels pinentry. A repeated signal changes nothing.
-	if sig == syscall.SIGINT || s.pending != nil {
+	// A repeated signal changes nothing: the operation is already cancelled.
+	if (sig == syscall.SIGINT && s.ownsInterrupt) || s.pending != nil {
 		return
 	}
 	s.pending = sig
