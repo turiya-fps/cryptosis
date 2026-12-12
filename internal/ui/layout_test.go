@@ -120,7 +120,7 @@ func TestPrintBannerTitleArt(t *testing.T) {
 			app.printBanner()
 
 			got := out.String()
-			if hasArt := strings.HasPrefix(got, "▄▀▀▀ ▄ ▄▄"); hasArt != tc.wantArt {
+			if hasArt := strings.HasPrefix(got, titleArt); hasArt != tc.wantArt {
 				t.Errorf("starts with the title art = %v, want %v:\n%s", hasArt, tc.wantArt, got)
 			}
 			if !strings.Contains(got, "cryptosis dev\n") {
