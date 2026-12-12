@@ -79,7 +79,8 @@ Goal: no more attack surface than typing the gpg commands yourself. Trusted: gpg
 - No shell; typed operations only; positional args after `--`
 - Every command previewed, including post-quantum subkey pins (`--recipient <fpr>!`) and `--require-pqc-encryption`; secret export/delete need the typed fingerprint
 - Warns on risky `gpg.conf` options (`always-trust`, `encrypt-to`, `pinentry-mode loopback`…)
-- Untrusted text (UIDs, keyserver data, plaintext) stripped of control/ANSI/bidi characters; plaintext shown on a cleared alt-screen
+- Untrusted text (UIDs, keyserver data, plaintext) stripped of control/ANSI/bidi characters; plaintext shown on a cleared screen, cleared again after Enter
+- Session runs on the terminal's alternate screen, left on every exit (Quit, error, Ctrl-C, SIGTERM, SIGHUP): no banner, key lists, fingerprints or gpg output left in the terminal or its scrollback, and pending clipboard clears still run. Output taller than the window can't be scrolled back. Accessible mode stays on the normal screen, so its output stays
 - Imports: read once, previewed with `show-only`, same bytes imported; fetched keys must match the fingerprint or email asked for
 - No expired/revoked recipients; unverified ones only if enabled, flagged per use
 - Per-signature verify report; clearsign warns about unsigned surrounding text
