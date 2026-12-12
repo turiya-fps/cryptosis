@@ -24,7 +24,7 @@ func (a *App) confirmAndRun(ctx context.Context, cmd gpg.Command) (result gpg.Re
 		return gpg.Result{}, false, err
 	}
 
-	result, err = a.Runner.Run(ctx, cmd)
+	result, err = a.runGPG(ctx, cmd)
 	if err != nil {
 		return result, true, err
 	}
@@ -32,6 +32,27 @@ func (a *App) confirmAndRun(ctx context.Context, cmd gpg.Command) (result gpg.Re
 		a.printGPGFailure(result)
 	}
 	return result, true, nil
+}
+
+// runGPG runs a gpg command as a foreground command of the session: gpg
+// handles Ctrl-C (its forwarder cancels pinentry), and SIGTERM or SIGHUP
+// stop it before the session exits. A curses pinentry switches the terminal
+// back to the normal screen when it closes, so the session enters the
+// alternate screen again after one.
+func (a *App) runGPG(ctx context.Context, cmd gpg.Command) (gpg.Result, error) {
+	if a.screen == nil {
+		return a.Runner.Run(ctx, cmd)
+	}
+	var result gpg.Result
+	err := a.screen.ForegroundCommand(ctx, func(ctx context.Context) error {
+		var err error
+		result, err = a.Runner.Run(ctx, cmd)
+		return err
+	})
+	if result.Status.CursesPinentry() {
+		a.screen.Reenter()
+	}
+	return result, err
 }
 
 // printPreview writes the command as plain text: huh would wrap or restyle it.

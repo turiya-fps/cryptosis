@@ -47,12 +47,24 @@ func runChild(scenario string) int {
 			fmt.Fprint(s, "ready\n")
 			_, err := io.Copy(io.Discard, os.Stdin) // stdin stays open until the signal ends the process
 			return err
-		case "foreground then foreground", "foreground then return":
-			// Stands in for bubbletea or the gpg forwarder, which handle SIGINT
-			// during a form or gpg run.
+		case "form":
+			err := s.Foreground(context.Background(), func(ctx context.Context) error {
+				fmt.Fprint(s, "ready\n")
+				<-ctx.Done()
+				fmt.Fprint(s, "cancelled\n")
+				return ctx.Err()
+			})
+			fmt.Fprintf(s, "unwound: %v\n", err)
+			return s.Foreground(context.Background(), func(context.Context) error {
+				fmt.Fprint(s, "next operation ran\n")
+				return nil
+			})
+		case "command then foreground", "command then return":
+			// Stands in for the gpg forwarder, which handles SIGINT during a
+			// gpg run.
 			interrupts := make(chan os.Signal, 1)
 			signal.Notify(interrupts, os.Interrupt)
-			err := s.Foreground(context.Background(), func(ctx context.Context) error {
+			err := s.ForegroundCommand(context.Background(), func(ctx context.Context) error {
 				fmt.Fprint(s, "ready\n")
 				<-interrupts
 				fmt.Fprint(s, "interrupt handled\n")
@@ -62,7 +74,7 @@ func runChild(scenario string) int {
 			})
 			// The caller unwinds as from any failed operation, so its cleanup runs.
 			fmt.Fprintf(s, "unwound: %v\n", err)
-			if scenario == "foreground then return" {
+			if scenario == "command then return" {
 				return nil
 			}
 			return s.Foreground(context.Background(), func(context.Context) error {
@@ -105,11 +117,26 @@ func TestIgnoredSignalsStayIgnored(t *testing.T) {
 	c.wantExit(t, enter+"ready\n"+leave+"session ended: <nil>\n")
 }
 
-// During a foreground operation SIGINT is the operation's to handle; SIGTERM
-// and SIGHUP cancel it, and the session exits once the caller has unwound:
-// at the next foreground operation, or when the session ends.
+// A form handles no signal itself: each exit signal cancels it, and the
+// session exits once the caller has unwound, at the next foreground operation.
 func TestSignalDuringForegroundCancelsThenExits(t *testing.T) {
-	for _, next := range []string{"foreground then foreground", "foreground then return"} {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			c := startChild(t, "form")
+			c.waitFor(t, "ready\n")
+
+			c.signal(t, sig)
+
+			c.wantExitBySignal(t, sig, enter+"ready\n"+"cancelled\n"+"unwound: context canceled\n"+"onExit\n"+leave)
+		})
+	}
+}
+
+// During a command SIGINT is the command's to handle; SIGTERM and SIGHUP
+// cancel it, and the session exits once the caller has unwound: at the next
+// foreground operation, or when the session ends.
+func TestSignalDuringForegroundCommandCancelsThenExits(t *testing.T) {
+	for _, next := range []string{"command then foreground", "command then return"} {
 		for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 			t.Run(next+"/"+sig.String(), func(t *testing.T) {
 				c := startChild(t, next)

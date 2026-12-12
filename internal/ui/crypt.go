@@ -519,13 +519,19 @@ func (a *App) showOnScreen(text, label string) error {
 		fmt.Fprintln(a.out, "(no input available; text not cleared — prefer a file destination)")
 		return nil
 	}
-	fmt.Fprint(a.out, "\x1b[?1049h\x1b[H\x1b[2J") // alternate screen, cleared
+	show := "\x1b[?1049h\x1b[H\x1b[2J" // alternate screen, cleared
+	hide := "\x1b[?1049l\x1b[H\x1b[2J" // back to the main screen, cleared
+	if a.screen != nil && a.screen.Active() {
+		// The session is on the alternate screen already, which cannot nest.
+		show, hide = "\x1b[H\x1b[2J", "\x1b[H\x1b[2J"
+	}
+	fmt.Fprint(a.out, show)
 	fmt.Fprintf(a.out, "%s\n\n%s\n", sanitize.Line(label), sanitize.Text(text))
 	fmt.Fprint(a.out, "\n[sanitized view; control characters removed — press Enter to clear]")
 
 	reader := bufio.NewReader(a.in)
 	_, _ = reader.ReadString('\n')
 
-	fmt.Fprint(a.out, "\x1b[?1049l\x1b[H\x1b[2J") // back to the main screen, cleared
+	fmt.Fprint(a.out, hide)
 	return nil
 }
