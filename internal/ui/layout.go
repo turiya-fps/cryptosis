@@ -111,16 +111,15 @@ func (p prompt) Run() error {
 
 // run runs the form as a foreground operation of the session, so an exit
 // signal cancels it and the terminal is restored before the session exits.
-// bubbletea's own signal handler is off: it would end the form on SIGTERM
-// as if submitted (QuitMsg). Accessible forms read lines in cooked mode and
-// ignore a context, so they run as before.
+// Accessible forms read lines in cooked mode and ignore a context, so they
+// run as before.
 func (p prompt) run() error {
 	if p.screen == nil || p.accessible {
 		return p.Form.Run()
 	}
-	// WithProgramOptions replaces huh's defaults, so its output (stderr) is restated.
-	p.WithProgramOptions(tea.WithOutput(os.Stderr), tea.WithoutSignalHandler())
 	// Forms take no context from their callers: the session's signals are
 	// the only reason to cancel one.
-	return p.screen.Foreground(context.Background(), p.RunWithContext)
+	return p.screen.Foreground(context.Background(), func(ctx context.Context) error {
+		return runForm(ctx, p.Form, tea.WithOutput(os.Stderr)) // huh draws to stderr
+	})
 }
