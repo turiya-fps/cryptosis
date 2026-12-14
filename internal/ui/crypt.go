@@ -26,7 +26,7 @@ const (
 	// maxPasteChars keeps huh's textarea responsive; bigger input must come
 	// from the clipboard or a file.
 	maxPasteChars = 100_000
-	textPasteNote = "Text is piped to gpg; nothing is written to disk. Over ~99 lines or 100k characters, use clipboard or file input."
+	textPasteNote = "Text is piped to gpg; nothing is written to disk. Over ~99 lines or 100k characters, use clipboard or file input. Esc goes back."
 )
 
 type cryptMenuItem int
