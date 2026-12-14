@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -28,6 +29,7 @@ func TestAbortedFormIsErasedAsSubmitted(t *testing.T) {
 	}
 	abortKeys := map[string]string{
 		"ctrl+c": "\x03",
+		"esc":    "\x1b",
 	}
 	for name, tc := range fields {
 		submitted, err := runScripted(t, tc.field(), append(tc.keys, "\r")...)
@@ -48,6 +50,53 @@ func TestAbortedFormIsErasedAsSubmitted(t *testing.T) {
 	}
 }
 
+// Esc leaves a form as Ctrl-C does, unless the focused field is using Esc
+// itself: a select sets its filter with it while filtering, and clears a set
+// filter with it.
+func TestAbortFilterLeavesEscToFieldsThatUseIt(t *testing.T) {
+	var (
+		esc   = tea.KeyPressMsg{Code: tea.KeyEscape}
+		ctrlC = tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+		slash = tea.KeyPressMsg{Code: '/', Text: "/"}
+		a     = tea.KeyPressMsg{Code: 'a', Text: "a"}
+	)
+	selectField := func() huh.Field { return huh.NewSelect[string]().Options(huh.NewOptions("a", "b")...) }
+	multiField := func() huh.Field { return huh.NewMultiSelect[string]().Options(huh.NewOptions("a", "b")...) }
+	tests := map[string]struct {
+		field  func() huh.Field
+		before []tea.Msg // keys the field gets first
+		msg    tea.Msg
+		want   tea.Msg
+	}{
+		"esc in a text box":                     {func() huh.Field { return huh.NewText() }, nil, esc, ctrlC},
+		"esc in an input":                       {func() huh.Field { return huh.NewInput() }, nil, esc, ctrlC},
+		"esc in a confirm":                      {func() huh.Field { return huh.NewConfirm() }, nil, esc, ctrlC},
+		"esc in a select":                       {selectField, nil, esc, ctrlC},
+		"esc in a select while filtering":       {selectField, []tea.Msg{slash, a}, esc, esc},
+		"esc in a select with a filter set":     {selectField, []tea.Msg{slash, a, esc}, esc, esc},
+		"esc in a select after clearing":        {selectField, []tea.Msg{slash, a, esc, esc}, esc, ctrlC},
+		"esc in a multi-select":                 {multiField, nil, esc, ctrlC},
+		"esc in a multi-select while filtering": {multiField, []tea.Msg{slash, a}, esc, esc},
+		"esc in a multi-select with a filter":   {multiField, []tea.Msg{slash, a, esc}, esc, esc},
+		"other keys pass":                       {func() huh.Field { return huh.NewText() }, nil, a, a},
+		"interrupt becomes quit":                {func() huh.Field { return huh.NewText() }, nil, tea.InterruptMsg{}, tea.QuitMsg{}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			field := tc.field()
+			huh.NewForm(huh.NewGroup(field)) // gives the field its keymap
+			field.Focus()
+			for _, msg := range tc.before {
+				field.Update(msg)
+			}
+			got := abortFilter(func() huh.Field { return field })(nil, tc.msg)
+			if got != tc.want {
+				t.Errorf("abortFilter(%#v) = %#v, want %#v", tc.msg, got, tc.want)
+			}
+		})
+	}
+}
+
 // runScripted runs a one-field form through runForm, typing each chunk once
 // the form is idle, and returns what it drew.
 func runScripted(t *testing.T, field huh.Field, chunks ...string) (string, error) {
@@ -55,10 +104,12 @@ func runScripted(t *testing.T, field huh.Field, chunks ...string) (string, error
 	var out bytes.Buffer
 	var err error
 	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 		in := make(scriptedKeys)
 		done := make(chan error, 1)
 		go func() {
-			done <- runForm(t.Context(), huh.NewForm(huh.NewGroup(field)),
+			done <- runForm(ctx, huh.NewForm(huh.NewGroup(field)),
 				tea.WithInput(in), tea.WithOutput(&out), tea.WithWindowSize(60, 20))
 		}()
 		for _, chunk := range chunks {
@@ -67,13 +118,21 @@ func runScripted(t *testing.T, field huh.Field, chunks ...string) (string, error
 		}
 		synctest.Wait()
 		close(in) // EOF, so the reader stops waiting to see whether a lone Esc starts a sequence
-		err = <-done
+		synctest.Wait()
+		select {
+		case err = <-done:
+		default: // the keys left the form open: close it and say so
+			cancel()
+			err = errors.Join(errFormStillOpen, <-done)
+		}
 		// Fake clock only: lets the command goroutines bubbletea leaks on
 		// exit (cursor blink, 530 ms) return before the bubble ends.
 		time.Sleep(time.Second)
 	})
 	return out.String(), err
 }
+
+var errFormStillOpen = errors.New("form still open after the last key")
 
 // scriptedKeys is terminal input: one chunk per Read, EOF once closed.
 type scriptedKeys chan string
