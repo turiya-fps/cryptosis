@@ -55,7 +55,7 @@ func run() int {
 	defer manager.Flush() // clear anything still pending at exit
 	// The session leaves nothing in the terminal; a signal exit skips the
 	// defer above, so the screen flushes the clipboard itself.
-	terminal := screen.New(os.Stdout, manager.Flush)
+	terminal := screen.New(os.Stdout, os.Stdin, manager.Flush)
 	app := ui.New(start, terminal)
 	app.SetInput(os.Stdin)
 	app.SetClipboard(manager)

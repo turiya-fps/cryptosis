@@ -23,7 +23,7 @@ const (
 func newSessionApp(t *testing.T, runner *gpg.Runner) (*App, *bytes.Buffer) {
 	t.Helper()
 	var out bytes.Buffer
-	scr := screen.New(&out, nil)
+	scr := screen.New(&out, nil, nil)
 	scr.Enter()
 	configDir := t.TempDir()
 	if err := os.Chmod(configDir, 0o700); err != nil { // config.Save refuses a group-writable dir

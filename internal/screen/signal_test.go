@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
+	"github.com/turiya-fps/cryptosis/internal/ptytest"
 	"github.com/turiya-fps/cryptosis/internal/screen"
 )
 
@@ -38,7 +41,7 @@ func runChild(scenario string) int {
 		// As when started under `trap '' INT TERM HUP`.
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	}
-	s := screen.New(os.Stdout, func() {
+	s := screen.New(os.Stdout, os.Stdin, func() {
 		fmt.Fprint(os.Stdout, "onExit\n") // the Screen's lock is held here, so not through s
 	})
 	err := s.Session(true, func() error {
@@ -106,6 +109,28 @@ func TestSignalWithNothingInForegroundLeavesAndExits(t *testing.T) {
 	}
 }
 
+// A signal exit puts back the terminal's mode, as every other way out does.
+func TestSignalRestoresTerminalMode(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(sig.String(), func(t *testing.T) {
+			pty := ptytest.Open(t)
+			original := pty.Mode()
+			c := startChildOn(t, "idle", pty.TTY)
+			c.waitFor(t, "ready\n")
+			if pty.Mode().Lflag&unix.ECHO != 0 {
+				t.Error("echo on during the session; want off")
+			}
+
+			c.signal(t, sig)
+
+			c.wantExitBySignal(t, sig, enter+"ready\n"+"onExit\n"+leave)
+			if got := pty.Mode(); got != original {
+				t.Errorf("mode after the signal exit = %+v, want %+v", got, original)
+			}
+		})
+	}
+}
+
 // A signal the session was started with ignored stays ignored.
 func TestIgnoredSignalsStayIgnored(t *testing.T) {
 	c := startChild(t, "ignored")
@@ -167,6 +192,12 @@ type child struct {
 
 func startChild(t *testing.T, scenario string) *child {
 	t.Helper()
+	return startChildOn(t, scenario, nil)
+}
+
+// startChildOn starts a child whose stdin is tty, or a pipe when tty is nil.
+func startChildOn(t *testing.T, scenario string, tty *os.File) *child {
+	t.Helper()
 	c := &child{}
 	// A safety net, not a wait: a hung child is killed, so the test fails
 	// with its output instead of hanging.
@@ -175,12 +206,16 @@ func startChild(t *testing.T, scenario string) *child {
 	c.cmd = exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
 	c.cmd.Env = append(os.Environ(), childEnv+"="+scenario)
 	c.cmd.Stderr = &c.stderr
-	stdin, err := c.cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
+	if tty != nil {
+		c.cmd.Stdin = tty
+	} else {
+		stdin, err := c.cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.stdin = stdin
+		t.Cleanup(func() { _ = stdin.Close() }) // lets a hung child see EOF; a second Close is harmless
 	}
-	c.stdin = stdin
-	t.Cleanup(func() { _ = stdin.Close() }) // lets a hung child see EOF; a second Close is harmless
 	stdout, err := c.cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
