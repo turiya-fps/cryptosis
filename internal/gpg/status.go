@@ -76,15 +76,36 @@ func (s Statuses) HasErrorCode(code string) bool {
 	return false
 }
 
-// screenlessPinentry reports whether a pinentry flavor (GETINFO flavor,
-// gnupg doc/DETAILS PINENTRY_LAUNCHED) is known not to switch the
-// terminal's screen: GUI pinentries, and pinentry-tty, which prompts inline.
-func screenlessPinentry(flavor string) bool {
+// windowPinentry reports whether a pinentry flavor (GETINFO flavor, gnupg
+// doc/DETAILS PINENTRY_LAUNCHED) opens a window of its own.
+func windowPinentry(flavor string) bool {
 	switch flavor {
-	case "gtk2", "gtk", "gnome3", "qt", "qt4", "qt5", "qt6", "tqt", "fltk", "efl", "w32", "mac", "emacs", "tty":
+	case "gtk2", "gtk", "gnome3", "qt", "qt4", "qt5", "qt6", "tqt", "fltk", "efl", "w32", "mac":
 		return true
 	}
 	return false
+}
+
+// screenlessPinentry reports whether a pinentry flavor is known not to switch
+// the terminal's screen: window pinentries, pinentry-emacs, and pinentry-tty,
+// which prompts inline.
+func screenlessPinentry(flavor string) bool {
+	return windowPinentry(flavor) || flavor == "emacs" || flavor == "tty"
+}
+
+// pinentryNotice calls notice the first time gpg reports launching a pinentry
+// that opens a window. Only the status reader goroutine uses it.
+type pinentryNotice struct {
+	notice func()
+	shown  bool
+}
+
+func (n *pinentryNotice) observe(line StatusLine) {
+	if n.shown || line.Keyword != "PINENTRY_LAUNCHED" || len(line.Args) < 2 || !windowPinentry(line.Args[1]) {
+		return
+	}
+	n.shown = true
+	n.notice()
 }
 
 // CursesPinentry reports whether gpg launched a pinentry that may be

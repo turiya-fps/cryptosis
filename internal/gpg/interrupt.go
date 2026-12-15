@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
-
-	"golang.org/x/term"
 )
 
 // interruptForwarder turns Ctrl-C into a cancel of the open pinentry.
@@ -86,18 +84,4 @@ func parsePinentryPID(args []string) (int, bool) {
 		return 0, false
 	}
 	return pid, true
-}
-
-// saveTerminalState returns a function restoring stdin's terminal modes, which a
-// pinentry sharing the tty may leave changed.
-func saveTerminalState() (restore func()) {
-	stdinFD := int(os.Stdin.Fd())
-	if !term.IsTerminal(stdinFD) {
-		return func() {}
-	}
-	saved, err := term.GetState(stdinFD)
-	if err != nil {
-		return func() {}
-	}
-	return func() { _ = term.Restore(stdinFD, saved) }
 }
