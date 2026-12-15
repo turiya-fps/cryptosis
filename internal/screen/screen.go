@@ -1,7 +1,8 @@
 // Package screen keeps one cryptosis session's output on the terminal's
 // alternate screen and takes it off again on every way out, so nothing of
 // the session (banner, key lists, gpg output) stays in the terminal or its
-// scrollback once cryptosis exits.
+// scrollback once cryptosis exits. On the alternate screen the terminal does
+// not echo typing: forms read keys in raw mode, and nothing else should show.
 package screen
 
 import (
@@ -11,6 +12,8 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+
+	"github.com/turiya-fps/cryptosis/internal/terminal"
 )
 
 const (
@@ -27,8 +30,11 @@ const (
 type Screen struct {
 	mu     sync.Mutex // guards the fields below and every write to out
 	out    io.Writer
+	in     *os.File // the terminal typing comes from; nil when there is none
 	onExit func()
 	active bool // on the alternate screen
+	// restoreIn puts back in's mode; set while on the alternate screen.
+	restoreIn func()
 	// cancel is set while a foreground operation runs.
 	cancel context.CancelFunc
 	// ownsInterrupt: the running operation handles SIGINT itself.
@@ -38,10 +44,12 @@ type Screen struct {
 	pending os.Signal
 }
 
-// New returns a Screen writing to out, the terminal. onExit, which may be
-// nil, runs before the session exits on a signal.
-func New(out io.Writer, onExit func()) *Screen {
-	return &Screen{out: out, onExit: onExit}
+// New returns a Screen writing to out, the terminal, whose typing comes
+// from in. On the alternate screen in does not echo; leaving puts back its
+// mode and discards what was typed but not read. in may be nil, and onExit,
+// which may also be nil, runs before the session exits on a signal.
+func New(out io.Writer, in *os.File, onExit func()) *Screen {
+	return &Screen{out: out, in: in, onExit: onExit}
 }
 
 // Session runs fn, the whole interactive session, on the alternate screen
@@ -189,6 +197,7 @@ func (s *Screen) Enter() {
 		return
 	}
 	s.write(enterSeq)
+	s.restoreIn = terminal.Quiet(s.in)
 	s.active = true
 }
 
@@ -204,6 +213,8 @@ func (s *Screen) leaveLocked() {
 		return
 	}
 	s.write(leaveSeq)
+	s.restoreIn()
+	s.restoreIn = nil
 	s.active = false
 }
 
