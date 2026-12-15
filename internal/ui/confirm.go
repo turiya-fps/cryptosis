@@ -38,8 +38,10 @@ func (a *App) confirmAndRun(ctx context.Context, cmd gpg.Command) (result gpg.Re
 // handles Ctrl-C (its forwarder cancels pinentry), and SIGTERM or SIGHUP
 // stop it before the session exits. A curses pinentry switches the terminal
 // back to the normal screen when it closes, so the session enters the
-// alternate screen again after one.
+// alternate screen again after one. A pinentry window may open without
+// focus, so the session says where to type.
 func (a *App) runGPG(ctx context.Context, cmd gpg.Command) (gpg.Result, error) {
+	cmd = cmd.WithPinentryNotice(func() { fmt.Fprintln(a.out, pinentryWindowNotice) })
 	if a.screen == nil {
 		return a.Runner.Run(ctx, cmd)
 	}
@@ -73,6 +75,8 @@ func (a *App) printGPGFailure(result gpg.Result) {
 		fmt.Fprintln(a.out, missingEnvvarHint)
 	}
 }
+
+const pinentryWindowNotice = "Enter the passphrase in the pinentry window. It may open without focus."
 
 const missingEnvvarHint = "Hint: pinentry could not start, often because your terminal type has no terminfo entry here\n" +
 	"(e.g. over ssh). Try running cryptosis with TERM=xterm-256color."

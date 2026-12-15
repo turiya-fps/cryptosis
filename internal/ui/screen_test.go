@@ -97,7 +97,7 @@ func TestRunGPGReentersAfterCursesPinentry(t *testing.T) {
 	}{
 		{"curses", enterAlt + enterAlt},
 		{"gnome3:curses", enterAlt + enterAlt},
-		{"gnome3", enterAlt},
+		{"gnome3", enterAlt + "Enter the passphrase in the pinentry window. It may open without focus.\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.flavor, func(t *testing.T) {
@@ -110,6 +110,35 @@ func TestRunGPGReentersAfterCursesPinentry(t *testing.T) {
 			}
 			if got := out.String(); got != tt.want {
 				t.Errorf("output = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A pinentry window may open without focus (Wayland), so the user is told
+// where to type. A terminal pinentry is where the user already types.
+func TestRunGPGNoticesPinentryWindow(t *testing.T) {
+	const notice = "Enter the passphrase in the pinentry window. It may open without focus.\n"
+	tests := []struct {
+		flavor string
+		want   int // times shown
+	}{
+		{"qt5", 1},
+		{"gnome3", 1},
+		{"curses", 0},
+		{"tty", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.flavor, func(t *testing.T) {
+			app, out := newSessionApp(t, fakePinentryGPG(t, tt.flavor))
+
+			result, err := app.runGPG(t.Context(), gpg.VersionCommand())
+
+			if err != nil || result.ExitCode != 0 {
+				t.Fatalf("runGPG = exit %d, %v", result.ExitCode, err)
+			}
+			if got := strings.Count(out.String(), notice); got != tt.want {
+				t.Errorf("notice shown %d times in %q, want %d", got, out.String(), tt.want)
 			}
 		})
 	}

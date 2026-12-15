@@ -80,7 +80,8 @@ Goal: no more attack surface than typing the gpg commands yourself. Trusted: gpg
 - Every command previewed, including post-quantum subkey pins (`--recipient <fpr>!`) and `--require-pqc-encryption`; secret export/delete need the typed fingerprint
 - Warns on risky `gpg.conf` options (`always-trust`, `encrypt-to`, `pinentry-mode loopback`…)
 - Untrusted text (UIDs, keyserver data, plaintext) stripped of control/ANSI/bidi characters; plaintext shown on a cleared screen, cleared again after Enter
-- Session runs on the terminal's alternate screen, left on every exit (Quit, error, Ctrl-C, SIGTERM, SIGHUP): no banner, key lists, fingerprints or gpg output left in the terminal or its scrollback, and pending clipboard clears still run. Output taller than the window can't be scrolled back. Accessible mode stays on the normal screen, so its output stays
+- Session runs on the terminal's alternate screen, left on every exit (Quit, error, Ctrl-C, SIGTERM, SIGHUP): no banner, key lists, fingerprints or gpg output left in the terminal or its scrollback, and pending clipboard clears still run. Output taller than the window can't be scrolled back. Accessible mode stays on the normal screen, so its output stays in the terminal
+- Typing outside a form isn't shown: echo is off on the alternate screen and during every gpg run (accessible mode included), and what was typed during a run is discarded after it. A passphrase typed into the terminal by mistake is neither shown nor read by the next prompt. A pinentry window may open without focus (Wayland), so cryptosis says to type there
 - Imports: read once, previewed with `show-only`, same bytes imported; fetched keys must match the fingerprint or email asked for
 - No expired/revoked recipients; unverified ones only if enabled, flagged per use
 - Per-signature verify report; clearsign warns about unsigned surrounding text
@@ -96,6 +97,7 @@ Vulnerabilities: see [SECURITY.md](SECURITY.md).
 
 - **Ctrl-C ignored at passphrase prompt:** use pinentry's Cancel/Esc.
 - **cryptosis seems to hang:** gpg is waiting for a passphrase window that opened behind other windows (seen with `pinentry-gnome3` on KDE Wayland); look there. On KDE, `pinentry-program /usr/bin/pinentry-qt` in `~/.gnupg/gpg-agent.conf` may help.
+- **Typing not shown in the shell after cryptosis was killed (`kill -9`):** run `stty sane` or `reset`.
 - **pinentry "Required environment variable not set":** no terminfo for `$TERM`; install it or use `TERM=xterm-256color`.
 - **No passphrase prompt on macOS:** pinentry-mac saved it in Keychain; remove it there.
 - **keys.openpgp.org key "no user ID":** owner hasn't verified their address; get the key from them.
