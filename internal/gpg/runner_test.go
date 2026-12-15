@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/turiya-fps/cryptosis/internal/gpgtest"
+	"github.com/turiya-fps/cryptosis/internal/ptytest"
 )
 
 func newTestRunner(t *testing.T) (*Runner, string) {
@@ -150,3 +152,38 @@ func exportPublicKey(t *testing.T, bin, home, fingerprint string) []byte {
 	}
 	return out
 }
+
+// A passphrase typed into the terminal while gpg runs (a pinentry window
+// opened without focus) is neither shown nor left for the next prompt.
+func TestRunHidesAndDiscardsInputTypedDuringRun(t *testing.T) {
+	runner, _ := newTestRunner(t)
+	pty := ptytest.Open(t)
+	runner.tty = pty.TTY
+	original := pty.Mode()
+	// exec copies stdin to gpg between Start and Wait, so this types mid-run.
+	typed := readerFunc(func([]byte) (int, error) {
+		pty.Type("secret")
+		return 0, io.EOF
+	})
+	enarmor := Command{label: "test enarmor", options: []string{"--enarmor"}}.WithStdin(typed)
+
+	result, err := runner.Run(t.Context(), enarmor)
+
+	if err != nil || result.ExitCode != 0 {
+		t.Fatalf("enarmor: err=%v exit=%d stderr=%s", err, result.ExitCode, result.Stderr)
+	}
+	if shown := pty.Shown(); strings.Contains(shown, "secret") {
+		t.Errorf("terminal showed %q; want typing during the run hidden", shown)
+	}
+	if pty.Pending() {
+		t.Error("typing during the run still waiting to be read; want it discarded")
+	}
+	if got := pty.Mode(); got != original {
+		t.Errorf("mode after run = %+v, want %+v", got, original)
+	}
+}
+
+// readerFunc reads once by calling itself.
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/turiya-fps/cryptosis/internal/terminal"
 )
 
 const (
@@ -46,6 +48,8 @@ type Command struct {
 	// and --command-fd: gpg prompts arrive as GET_* status lines and are
 	// answered from this script. Only GenRevokeCommand sets it.
 	answers []PromptAnswer
+	// pinentryNotice, when set, is called once a pinentry window opens.
+	pinentryNotice func()
 }
 
 // Answers returns the scripted prompt answers (empty for ordinary commands).
@@ -63,6 +67,14 @@ func (c Command) WithStdin(r io.Reader) Command {
 // WithStdout returns a copy of c that streams gpg's stdout to w instead of capturing it.
 func (c Command) WithStdout(w io.Writer) Command {
 	c.stdout = w
+	return c
+}
+
+// WithPinentryNotice returns a copy of c that calls notice once, while gpg
+// runs, when gpg reports a pinentry that opens a window of its own. notice
+// runs on another goroutine, and never for a pinentry drawn in the terminal.
+func (c Command) WithPinentryNotice(notice func()) Command {
+	c.pinentryNotice = notice
 	return c
 }
 
@@ -89,9 +101,12 @@ func (r Result) Succeeded(requiredKeywords ...string) bool {
 }
 
 // Runner executes Commands against one gpg binary and optional home directory.
+// Runs must not overlap: each changes the terminal's mode and restores it.
 type Runner struct {
 	bin     string
 	homedir string
+	// tty is the user's terminal, quiet while gpg runs; nil leaves it alone.
+	tty *os.File
 
 	homeOnce sync.Once
 	homeDir  string
@@ -127,7 +142,7 @@ func NewRunner(bin, homedir string) (*Runner, error) {
 	if !isExecutableFile {
 		return nil, fmt.Errorf("gpg binary is not an executable file: %s", bin)
 	}
-	return &Runner{bin: bin, homedir: homedir}, nil
+	return &Runner{bin: bin, homedir: homedir, tty: os.Stdin}, nil
 }
 
 // ResolveBinary returns the configured path if set, otherwise gpg from PATH.
@@ -218,7 +233,10 @@ func (r *Runner) Run(ctx context.Context, c Command) (Result, error) {
 	// Own process group: the terminal's Ctrl-C goes to cryptosis, which forwards it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	restoreTerminal := saveTerminalState()
+	// Echo off until gpg exits: a pinentry window may open without focus, and
+	// a passphrase typed into the terminal must not be shown or read later.
+	// Restoring also undoes mode changes a pinentry sharing the tty left.
+	restoreTerminal := terminal.Quiet(r.tty)
 	defer restoreTerminal()
 	interrupts := newInterruptForwarder()
 	defer interrupts.stop()
@@ -235,17 +253,18 @@ func (r *Runner) Run(ctx context.Context, c Command) (Result, error) {
 		return Result{}, fmt.Errorf("start gpg: %w", startErr)
 	}
 
-	observe := func(line StatusLine) { interrupts.observe(line) }
+	observers := []func(StatusLine){interrupts.observe}
+	if c.pinentryNotice != nil {
+		notice := &pinentryNotice{notice: c.pinentryNotice}
+		observers = append(observers, notice.observe)
+	}
 	if feeder != nil {
 		commandWrite := commandWrite
 		feeder.attach(func(answer string) error {
 			_, err := commandWrite.WriteString(answer)
 			return err
 		}, cancelRun)
-		observe = func(line StatusLine) {
-			interrupts.observe(line)
-			feeder.observe(line)
-		}
+		observers = append(observers, feeder.observe)
 		defer func() {
 			feeder.stop()
 			_ = commandWrite.Close()
@@ -253,7 +272,11 @@ func (r *Runner) Run(ctx context.Context, c Command) (Result, error) {
 	}
 
 	interrupts.forwardTo(cmd.Process)
-	statusCh := readStatus(statusRead, observe)
+	statusCh := readStatus(statusRead, func(line StatusLine) {
+		for _, observe := range observers {
+			observe(line)
+		}
+	})
 	waitErr := cmd.Wait()
 	if feeder != nil {
 		feeder.stop()
