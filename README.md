@@ -61,7 +61,7 @@ The sha256 check proves integrity only. Authenticity needs [cosign](https://docs
 
 Run `cryptosis` in a terminal (piped I/O is refused). Settings live in `~/.config/cryptosis/config.json` (or `$XDG_CONFIG_HOME`): keyserver (default keys.openpgp.org), clipboard auto-clear, key defaults, armor, accessible mode, PGP file directory (browsed from Encrypt & decrypt, where dotfiles and symlinks are not listed; default folder for key exports, revocation certificates and saved results), and whether every recipient must have a post-quantum subkey (`requirePostQuantumRecipients`, off).
 
-Once the output outgrows the window, a short header stays at the top. In any form, PgUp/PgDn and the mouse wheel scroll back through the output, and any other key returns to the form. Hold Shift to select text with the mouse.
+Once the output outgrows the window, a short header stays at the top. In any form, PgUp/PgDn and the mouse wheel scroll back through the output, and any other key returns to the form. Hold Shift (Option on macOS) to select text with the mouse.
 
 ## Post-quantum encryption
 
