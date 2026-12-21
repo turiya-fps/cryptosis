@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
+	"strings"
 	"syscall"
 
 	"charm.land/huh/v2"
@@ -148,21 +150,48 @@ func (a *App) showGPGVersion(ctx context.Context) error {
 //go:embed banner.txt
 var titleArt string
 
+// printBanner opens the session, and pins its compact header: the art's
+// wordmark, the info lines and a row for gpg.conf warnings, which the
+// screen shows once the session outgrows the window.
 func (a *App) printBanner() {
 	if !a.Config.AccessibleMode { // a screen reader would spell the art out
 		fmt.Fprintln(a.out, titleArt)
 	}
-	fmt.Fprintf(a.out, "cryptosis %s\n", a.AppVersion)
-	fmt.Fprintf(a.out, "gpg:    %s (%s)\n", sanitize.Line(a.GPG.Bin), a.GPG.Version)
-	fmt.Fprintf(a.out, "config: %s\n", sanitize.Line(a.ConfigPath))
+	info := []string{
+		"cryptosis " + a.AppVersion,
+		fmt.Sprintf("gpg:    %s (%s)", sanitize.Line(a.GPG.Bin), a.GPG.Version),
+		"config: " + sanitize.Line(a.ConfigPath),
+	}
+	var warnings []string
 	if a.ConfigCheckErr != nil {
-		fmt.Fprintf(a.out, "warning: could not check gpg.conf: %s\n", sanitize.Line(a.ConfigCheckErr.Error()))
+		warnings = append(warnings, "warning: could not check gpg.conf: "+sanitize.Line(a.ConfigCheckErr.Error()))
 	}
 	for _, warning := range a.ConfigWarnings {
-		fmt.Fprintf(a.out, "warning: %s sets %q: %s\n",
-			sanitize.Line(warning.File), sanitize.Line(warning.Option), warning.Risk)
+		warnings = append(warnings, fmt.Sprintf("warning: %s sets %q: %s",
+			sanitize.Line(warning.File), sanitize.Line(warning.Option), warning.Risk))
+	}
+	for _, line := range slices.Concat(info, warnings) {
+		fmt.Fprintln(a.out, line)
 	}
 	fmt.Fprintln(a.out)
+	if a.screen != nil {
+		art := strings.Split(strings.TrimRight(titleArt, "\n"), "\n")
+		wordmark := art[len(art)-3:]
+		a.screen.Pin(slices.Concat(wordmark, info, []string{warningRow(warnings)}))
+	}
+}
+
+// warningRow is the pinned header's row for the gpg.conf warnings: the
+// warning itself, or a summary when there are several.
+func warningRow(warnings []string) string {
+	switch len(warnings) {
+	case 0:
+		return ""
+	case 1:
+		return warnings[0]
+	default:
+		return fmt.Sprintf("warning: gpg.conf: %d warnings, in full at the start of the session", len(warnings))
+	}
 }
 
 func (a *App) printError(err error) {

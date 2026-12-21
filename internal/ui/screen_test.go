@@ -2,10 +2,12 @@ package ui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -206,6 +208,70 @@ func TestShowOnScreenInSessionIsNotKept(t *testing.T) {
 			}
 			if !strings.Contains(got, "before") {
 				t.Errorf("session output not redrawn: %q", got)
+			}
+		})
+	}
+}
+
+// Once the session's output outgrows the window, the compact header stays
+// at the top: the wordmark and the info lines, then row 7 for gpg.conf
+// warnings, one as printed or a summary of several, all of which stay in
+// full at the start of the session.
+func TestPrintBannerPinsHeader(t *testing.T) {
+	warning := gpg.ConfigWarning{File: "/home/u/.gnupg/gpg.conf", Option: "allow-weak-digest-algos", Risk: "accepts SHA-1 signatures"}
+	tests := map[string]struct {
+		startup Startup
+		row7    string
+	}{
+		"no warnings": {Startup{}, ""},
+		"one warning": {
+			Startup{ConfigWarnings: []gpg.ConfigWarning{warning}},
+			`warning: /home/u/.gnupg/gpg.conf sets "allow-weak-digest-algos": accepts SHA-1 signatures`,
+		},
+		"gpg.conf not checked": {
+			Startup{ConfigCheckErr: errors.New("permission denied")},
+			"warning: could not check gpg.conf: permission denied",
+		},
+		"several warnings": {
+			Startup{ConfigWarnings: []gpg.ConfigWarning{warning, warning, warning}},
+			"warning: gpg.conf: 3 warnings, in full at the start of the session",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			pty := ptytest.Open(t)
+			pty.SetSize(120, 20) // under the banner's height
+			var out bytes.Buffer
+			scr := screen.New(&out, pty.TTY, nil)
+			scr.Enter()
+			defer scr.Leave()
+			startup := tc.startup
+			startup.AppVersion = "dev"
+			startup.GPG = gpg.Info{Bin: "/usr/bin/gpg", Version: gpg.Version{Major: 2, Minor: 4, Patch: 7}}
+			startup.ConfigPath = "/home/u/.config/cryptosis/config.json"
+			app := New(startup, scr)
+			app.SetScreen(scr)
+
+			app.printBanner()
+			out.Reset()
+			scr.Reenter()
+
+			rest, ok := strings.CutPrefix(out.String(), enterAlt+"\x1b[8;20r")
+			if !ok {
+				t.Fatalf("header not pinned: %q", out.String())
+			}
+			got := strings.Split(rest, "\r\n")[:7]
+			want := []string{
+				"░█▀▀░█▀▄░█░█░█▀█░▀█▀░█▀█░█▀▀░▀█▀░█▀▀",
+				"░█░░░█▀▄░░█░░█▀▀░░█░░█░█░▀▀█░░█░░▀▀█",
+				"░▀▀▀░▀░▀░░▀░░▀░░░░▀░░▀▀▀░▀▀▀░▀▀▀░▀▀▀",
+				"cryptosis dev",
+				"gpg:    /usr/bin/gpg (2.4.7)",
+				"config: /home/u/.config/cryptosis/config.json",
+				tc.row7,
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("pinned header = %q, want %q", got, want)
 			}
 		})
 	}
