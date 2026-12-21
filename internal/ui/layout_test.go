@@ -101,6 +101,43 @@ func TestBlankLineNeverDoubles(t *testing.T) {
 	}
 }
 
+// A form erases itself and leaves the cursor on the row it started on,
+// below the blank line newForm left, so the next step adds no blank line of
+// its own. An accessible form prints itself and ends after a blank line.
+func TestOneBlankLineAfterForm(t *testing.T) {
+	tests := map[string]struct {
+		accessible bool
+	}{
+		"form":            {accessible: false},
+		"accessible form": {accessible: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			app := New(Startup{}, &out)
+			app.Config.AccessibleMode = tc.accessible
+			fmt.Fprint(app.out, "one\n")
+
+			runEmptyForm(t, app)
+			app.blankLine()
+			fmt.Fprint(app.out, "two\n")
+
+			if got, want := out.String(), "one\n\ntwo\n"; got != want {
+				t.Errorf("output = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// runEmptyForm runs a form with no groups: huh returns at once, leaving the
+// output as a form that erased itself does.
+func runEmptyForm(t *testing.T, app *App) {
+	t.Helper()
+	if err := app.newForm().Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The title art opens the session, except in accessible mode, where a
 // screen reader would read it out character by character.
 func TestPrintBannerTitleArt(t *testing.T) {

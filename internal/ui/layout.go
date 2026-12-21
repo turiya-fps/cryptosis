@@ -96,15 +96,13 @@ type prompt struct {
 	screen     *screen.Screen // nil: run as a plain form
 }
 
-// Run runs the form. huh leaves the cursor at the start of a line; in
-// accessible mode, after a blank line it prints itself (huh v2.0.3 form.go).
+// Run runs the form. A form erases itself and leaves the cursor on the row
+// it started on, so the spacing is as before it. In accessible mode the form
+// stays, ending after a blank line it prints itself (huh v2.0.3 form.go).
 func (p prompt) Run() error {
 	err := p.run()
-	if spacing, tracked := p.out.(*spacingWriter); tracked {
-		spacing.trailing = 1
-		if p.accessible {
-			spacing.trailing = 2
-		}
+	if spacing, tracked := p.out.(*spacingWriter); tracked && p.accessible {
+		spacing.trailing = 2
 	}
 	return err
 }
