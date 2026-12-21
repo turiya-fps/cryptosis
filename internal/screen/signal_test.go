@@ -44,8 +44,16 @@ func runChild(scenario string) int {
 	s := screen.New(os.Stdout, os.Stdin, func() {
 		fmt.Fprint(os.Stdout, "onExit\n") // the Screen's lock is held here, so not through s
 	})
-	err := s.Session(true, func() error {
+	onAlt := scenario != "viewer on the normal screen"
+	err := s.Session(onAlt, func() error {
 		switch scenario {
+		case "viewer", "viewer on the normal screen":
+			return s.Private(func(w io.Writer) error {
+				fmt.Fprint(w, "secret\n")
+				fmt.Fprint(w, "ready\n")
+				_, err := io.Copy(io.Discard, os.Stdin) // waits for Enter until the signal ends the process
+				return err
+			})
 		case "idle", "ignored":
 			fmt.Fprint(s, "ready\n")
 			_, err := io.Copy(io.Discard, os.Stdin) // stdin stays open until the signal ends the process
@@ -106,6 +114,28 @@ func TestSignalWithNothingInForegroundLeavesAndExits(t *testing.T) {
 
 			c.wantExitBySignal(t, sig, enter+"ready\n"+"onExit\n"+leave)
 		})
+	}
+}
+
+// A signal while private text is shown clears it on the way out, whichever
+// screen the session is on: in accessible mode Private shows it on the
+// alternate screen, which the session itself is not on.
+func TestSignalDuringPrivateClearsIt(t *testing.T) {
+	tests := map[string]string{
+		"viewer":                      enter + clearSeq + "secret\n" + "ready\n" + "onExit\n" + leave,
+		"viewer on the normal screen": enter + "secret\n" + "ready\n" + "onExit\n" + leave,
+	}
+	for scenario, want := range tests {
+		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+			t.Run(scenario+"/"+sig.String(), func(t *testing.T) {
+				c := startChild(t, scenario)
+				c.waitFor(t, "ready\n")
+
+				c.signal(t, sig)
+
+				c.wantExitBySignal(t, sig, want)
+			})
+		}
 	}
 }
 

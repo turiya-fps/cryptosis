@@ -100,6 +100,16 @@ func (p *PTY) Mode() unix.Termios {
 	return *mode
 }
 
+// SetSize sets the terminal's window size, w columns by h rows. A new pty
+// has none (0×0).
+func (p *PTY) SetSize(w, h int) {
+	p.t.Helper()
+	size := unix.Winsize{Col: uint16(w), Row: uint16(h)} //nolint:gosec // G115: test sizes are small
+	if err := unix.IoctlSetWinsize(int(p.TTY.Fd()), unix.TIOCSWINSZ, &size); err != nil {
+		p.t.Fatalf("set window size: %v", err)
+	}
+}
+
 // readable reports whether f has input to read within timeout.
 func readable(f *os.File, timeout time.Duration) (bool, error) {
 	fds := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLIN}} //nolint:gosec // G115: descriptors are small non-negative ints; poll(2) takes an int

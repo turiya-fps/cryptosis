@@ -2,6 +2,8 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/turiya-fps/cryptosis/internal/config"
 	"github.com/turiya-fps/cryptosis/internal/gpg"
+	"github.com/turiya-fps/cryptosis/internal/ptytest"
 	"github.com/turiya-fps/cryptosis/internal/screen"
 )
 
@@ -158,4 +161,52 @@ func fakePinentryGPG(t *testing.T, flavor string) *gpg.Runner {
 		t.Fatal(err)
 	}
 	return runner
+}
+
+// In a session, text shown on screen (plaintext, a public key) is never
+// kept in the session's history, so no later redraw brings it back.
+func TestShowOnScreenInSessionIsNotKept(t *testing.T) {
+	tests := map[string]struct {
+		accessible bool
+		input      io.Reader
+	}{
+		"alternate screen": {input: strings.NewReader("\n")},
+		"accessible mode":  {accessible: true, input: strings.NewReader("\n")},
+		"no input":         {},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			pty := ptytest.Open(t)
+			pty.SetSize(80, 24)
+			var out bytes.Buffer
+			scr := screen.New(&out, pty.TTY, nil)
+			scr.Enter()
+			defer scr.Leave()
+			app := New(Startup{Config: config.Default()}, scr)
+			app.SetScreen(scr)
+			app.SetInput(tc.input)
+			if tc.accessible {
+				scr.Leave()
+			}
+			fmt.Fprint(app.out, "before\n")
+
+			if err := app.showOnScreen("secret line\n", "Decrypted:"); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			if tc.accessible {
+				scr.Enter() // accessible mode turned off
+			} else {
+				scr.Reenter() // after a curses pinentry
+			}
+
+			got := out.String()
+			if strings.Contains(got, "secret line") {
+				t.Errorf("shown text redrawn: %q", got)
+			}
+			if !strings.Contains(got, "before") {
+				t.Errorf("session output not redrawn: %q", got)
+			}
+		})
+	}
 }
