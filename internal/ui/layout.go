@@ -153,6 +153,6 @@ func (p prompt) run() error {
 	// Forms take no context from their callers: the session's signals are
 	// the only reason to cancel one.
 	return p.screen.Foreground(context.Background(), func(ctx context.Context) error {
-		return runForm(ctx, p.Form, tea.WithOutput(os.Stderr)) // huh draws to stderr
+		return runForm(ctx, p.screen, p.Form, tea.WithOutput(os.Stderr)) // huh draws to stderr
 	})
 }

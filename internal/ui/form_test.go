@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+
+	"github.com/turiya-fps/cryptosis/internal/ptytest"
+	"github.com/turiya-fps/cryptosis/internal/screen"
 )
 
 // Leaving a form erases it, as submitting does: after the same keys, an
@@ -109,7 +114,7 @@ func runScripted(t *testing.T, field huh.Field, chunks ...string) (string, error
 		in := make(scriptedKeys)
 		done := make(chan error, 1)
 		go func() {
-			done <- runForm(ctx, huh.NewForm(huh.NewGroup(field)),
+			done <- runForm(ctx, screen.New(io.Discard, nil, nil), huh.NewForm(huh.NewGroup(field)),
 				tea.WithInput(in), tea.WithOutput(&out), tea.WithWindowSize(60, 20))
 		}()
 		for _, chunk := range chunks {
@@ -148,4 +153,49 @@ func (k scriptedKeys) Read(p []byte) (int, error) {
 // tail keeps a failure message readable; the end is where frames differ.
 func tail(s string) string {
 	return s[max(0, len(s)-120):]
+}
+
+// In a session, scroll keys never reach the form, and keys typed while
+// scrolled back return to the form without acting: Esc doesn't leave it and
+// j doesn't move a select's cursor.
+func TestScrollingInSessionForm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pty := ptytest.Open(t)
+		pty.SetSize(60, 20)
+		scr := screen.New(io.Discard, pty.TTY, nil)
+		scr.Enter()
+		defer scr.Leave()
+		fmt.Fprint(scr, strings.Repeat("output\n", 40))
+		var choice string
+		field := huh.NewSelect[string]().Options(huh.NewOptions("a", "b")...).Value(&choice)
+		in := make(scriptedKeys)
+		done := make(chan error, 1)
+		go func() {
+			done <- runForm(t.Context(), scr, huh.NewForm(huh.NewGroup(field)),
+				tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithWindowSize(60, 20))
+		}()
+
+		for _, key := range []string{"\x1b[5~", "j", "\x1b[5~", "\x1b", "\r"} {
+			synctest.Wait()
+			in <- key
+			time.Sleep(100 * time.Millisecond) // fake clock: a lone Esc is read as Esc after a pause
+		}
+		synctest.Wait()
+		close(in)
+		synctest.Wait()
+
+		var err error
+		select {
+		case err = <-done:
+		default:
+			t.Fatal("form still open after the last key")
+		}
+		if err != nil {
+			t.Errorf("runForm = %v, want the form submitted", err)
+		}
+		if choice != "a" {
+			t.Errorf("choice = %q, want %q", choice, "a")
+		}
+		time.Sleep(time.Second) // fake clock: lets bubbletea's leaked command goroutines return
+	})
 }

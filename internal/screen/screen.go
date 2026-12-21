@@ -284,23 +284,34 @@ func (s *Screen) redrawLocked() {
 	if !ok {
 		return
 	}
-	rows := s.history.tail(w, h+1)
-	if len(s.header) == 0 || h < minPinnedRows || len(rows) <= h {
+	if !s.pinsLocked(w, h) {
 		if s.pinned {
 			s.write(resetRegionSeq)
 			s.pinned = false
 		}
-		s.write(strings.Join(rows[max(0, len(rows)-h):], "\r\n"))
+		s.write(strings.Join(s.history.tail(w, h), "\r\n"))
 		return
 	}
-	var b strings.Builder
-	b.WriteString(ansi.SetTopBottomMargins(headerRows+1, h)) // moves the cursor home
-	for _, row := range s.header {
-		b.WriteString(ansi.Truncate(row, w, "") + "\r\n") // a wrapped row would push the region down
-	}
-	b.WriteString(strings.Join(rows[len(rows)-(h-headerRows):], "\r\n"))
-	s.write(b.String())
+	s.write(ansi.SetTopBottomMargins(headerRows+1, h) + // moves the cursor home
+		strings.Join(s.headerLocked(w), "\r\n") + "\r\n" +
+		strings.Join(s.history.tail(w, h-headerRows), "\r\n"))
 	s.pinned = true
+}
+
+// pinsLocked reports whether a w×h window pins the header: once the
+// history outgrows it, if the window is tall enough.
+func (s *Screen) pinsLocked(w, h int) bool {
+	return len(s.header) > 0 && h >= minPinnedRows && s.history.count(w) > h
+}
+
+// headerLocked returns the header's rows cut at width w: a wrapped row
+// would push the rows below it down.
+func (s *Screen) headerLocked(w int) []string {
+	rows := make([]string, len(s.header))
+	for i, row := range s.header {
+		rows[i] = ansi.Truncate(row, w, "")
+	}
+	return rows
 }
 
 // clearAreaLocked clears the area below the pinned header, or the whole
