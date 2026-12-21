@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/turiya-fps/cryptosis/internal/gpg"
 )
 
 func TestPrintHeading(t *testing.T) {
@@ -79,8 +81,8 @@ func TestBlankLineNeverDoubles(t *testing.T) {
 			want:  "one\n\n",
 		},
 		"heading after gpg output": {
-			steps: func(app *App) { app.printGPGOutput("out\n"); app.printHeading("Next") },
-			want:  "\n  out\n\n── Next " + strings.Repeat("─", headingWidth-8) + "\n\n",
+			steps: func(app *App) { app.printGPGOutput("out\n"); app.printHeading("Next"); fmt.Fprint(app.out, "x\n") },
+			want:  "\n  out\n\n── Next " + strings.Repeat("─", headingWidth-8) + "\n\nx\n",
 		},
 		"own blank lines kept": {
 			steps: func(app *App) { fmt.Fprint(app.out, "a\n\n\n\nb\n") },
@@ -136,6 +138,120 @@ func runEmptyForm(t *testing.T, app *App) {
 	if err := app.newForm().Run(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// An action's heading prints with the action's first output, so leaving an
+// action before any output leaves no heading behind.
+func TestHeadingWaitsForOutput(t *testing.T) {
+	tests := map[string]struct {
+		steps func(t *testing.T, app *App)
+		want  string
+	}{
+		"no output": {
+			steps: func(_ *testing.T, app *App) { fmt.Fprint(app.out, "one\n"); app.printHeading("Encrypt") },
+			want:  "one\n",
+		},
+		"output": {
+			steps: func(_ *testing.T, app *App) {
+				fmt.Fprint(app.out, "one\n")
+				app.printHeading("Encrypt")
+				fmt.Fprint(app.out, "two\n")
+			},
+			want: "one\n\n" + rule("Encrypt") + "\n\ntwo\n",
+		},
+		"a later heading replaces it": {
+			steps: func(_ *testing.T, app *App) {
+				fmt.Fprint(app.out, "one\n")
+				app.printHeading("Encrypt")
+				app.printHeading("Decrypt")
+				fmt.Fprint(app.out, "two\n")
+			},
+			want: "one\n\n" + rule("Decrypt") + "\n\ntwo\n",
+		},
+		"a blank line": {
+			steps: func(_ *testing.T, app *App) {
+				fmt.Fprint(app.out, "one\n")
+				app.printHeading("Encrypt")
+				app.blankLine()
+			},
+			want: "one\n\n",
+		},
+		"a form": {
+			steps: func(t *testing.T, app *App) {
+				fmt.Fprint(app.out, "one\n\n")
+				app.printHeading("Encrypt")
+				runEmptyForm(t, app)
+			},
+			want: "one\n\n",
+		},
+		"output after a form": {
+			steps: func(t *testing.T, app *App) {
+				fmt.Fprint(app.out, "one\n")
+				app.printHeading("Encrypt")
+				runEmptyForm(t, app)
+				app.blankLine()
+				fmt.Fprint(app.out, "two\n")
+			},
+			want: "one\n\n" + rule("Encrypt") + "\n\ntwo\n",
+		},
+		// Run drops it after each action, so it never heads the next one's output.
+		"dropped": {
+			steps: func(_ *testing.T, app *App) {
+				fmt.Fprint(app.out, "one\n")
+				app.printHeading("Encrypt")
+				app.dropHeading()
+				fmt.Fprint(app.out, "Saved.\n")
+			},
+			want: "one\nSaved.\n",
+		},
+		// Accessible forms stay on screen, so the heading goes above them.
+		"accessible mode": {
+			steps: func(_ *testing.T, app *App) {
+				app.Config.AccessibleMode = true
+				fmt.Fprint(app.out, "one\n")
+				app.printHeading("Encrypt")
+			},
+			want: "one\n\n" + rule("Encrypt") + "\n\n",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			app := New(Startup{}, &out)
+
+			tc.steps(t, app)
+
+			if got := out.String(); got != tc.want {
+				t.Errorf("output = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Declining at "Run this command?" keeps the heading: the preview is the
+// action's output. confirmAndRun's confirm reads the terminal, so its steps
+// are taken here one by one.
+func TestDeclinedCommandKeepsHeading(t *testing.T) {
+	var out bytes.Buffer
+	app := New(Startup{Runner: fakeGPG24(t)}, &out) // Preview never runs it
+	cmd := gpg.VersionCommand()
+	fmt.Fprint(app.out, "one\n")
+
+	app.printHeading("Decrypt")
+	runEmptyForm(t, app) // choosing the input
+	app.printPreview(cmd)
+	runEmptyForm(t, app) // "Run this command?": No
+	fmt.Fprintln(app.out, "Cancelled.")
+
+	want := "one\n\n" + rule("Decrypt") + "\n\n" + cmd.Label() + "\n\n  " + app.Runner.Preview(cmd) + "\n\nCancelled.\n"
+	if got := out.String(); got != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+// rule is the heading printHeading prints for title.
+func rule(title string) string {
+	return "── " + title + " " + strings.Repeat("─", headingWidth-utf8.RuneCountInString(title)-4)
 }
 
 // The title art opens the session, except in accessible mode, where a

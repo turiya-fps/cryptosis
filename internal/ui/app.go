@@ -89,6 +89,9 @@ func (a *App) Run(ctx context.Context) error {
 		if err := a.dispatch(ctx, choice); err != nil {
 			a.printError(err)
 		}
+		// Every action below the main menu has a heading of its own, which
+		// replaces one left pending. Settings has none.
+		a.dropHeading()
 	}
 }
 
