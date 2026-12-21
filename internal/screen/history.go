@@ -40,14 +40,39 @@ func (h *history) add(text string) string {
 // tail returns the last n rows of the history wrapped at width w, as the
 // terminal wraps it. The last row is the open line, where the cursor is.
 func (h *history) tail(w, n int) []string {
-	if w != h.width {
-		h.rows, h.width = nil, w
-		for _, line := range h.lines {
-			h.rows = append(h.rows, wrap(line, w)...)
-		}
+	total := h.count(w)
+	return h.slice(w, max(0, total-n), total)
+}
+
+// count returns the number of rows of the history wrapped at width w, the
+// open line's included.
+func (h *history) count(w int) int {
+	h.rewrap(w)
+	return len(h.rows) + len(wrap(h.open, w))
+}
+
+// slice returns rows from up to to (not included) of the history wrapped at
+// width w; none when from is not below to.
+func (h *history) slice(w, from, to int) []string {
+	h.rewrap(w)
+	from = min(from, to)
+	rows := slices.Clone(h.rows[min(from, len(h.rows)):min(to, len(h.rows))])
+	if to > len(h.rows) {
+		open := wrap(h.open, w)
+		rows = append(rows, open[max(0, from-len(h.rows)):to-len(h.rows)]...)
 	}
-	rows := slices.Concat(h.rows[max(0, len(h.rows)-n):], wrap(h.open, w))
-	return rows[max(0, len(rows)-n):]
+	return rows
+}
+
+// rewrap wraps the complete lines at width w, unless already wrapped at it.
+func (h *history) rewrap(w int) {
+	if w == h.width {
+		return
+	}
+	h.rows, h.width = nil, w
+	for _, line := range h.lines {
+		h.rows = append(h.rows, wrap(line, w)...)
+	}
 }
 
 // wrap breaks line into rows at width w.
