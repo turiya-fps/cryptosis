@@ -74,6 +74,36 @@ func TestPinnedHeader(t *testing.T) {
 	}
 }
 
+// The output before Pin, such as the full banner, is what the header stands
+// for: never drawn below it. So the header is pinned only once the output
+// after Pin no longer fits below it, and takes over from the banner without
+// both showing; until then the whole window scrolls, as it always has.
+func TestPinnedHeaderHidesOutputBeforePin(t *testing.T) {
+	tests := map[string]struct {
+		after string // output after Pin; lines 1–10 come before it
+		want  string // redrawn after the enter sequence
+	}{
+		// 13 rows with the open line: as many as fit below the header.
+		"after Pin fits below the header": {lines(11, 22), shown(4, 22)},
+		"after Pin outgrows the area":     {lines(11, 23), pinned(20, header) + shown(12, 23)},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, _, out := newSizedScreen(t, 20, 20)
+			fmt.Fprint(s, lines(1, 10))
+			s.Pin(header)
+			fmt.Fprint(s, tc.after)
+			out.Reset()
+
+			s.Reenter()
+
+			if got, want := out.String(), enter+tc.want; got != want {
+				t.Errorf("output = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // resetRegion lets the whole window scroll again, and mouseOff turns off
 // every mouse mode bubbletea turns on.
 const (

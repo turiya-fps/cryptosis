@@ -186,27 +186,31 @@ func (s *Screen) area(w, h int) int {
 }
 
 // frameView returns a frame for a w×h window, and the number of rows it
-// has below the header, if pinned. Below the header is the column: the history rows
-// above the cursor's row, then the form. Scrolled back offset rows, the
-// column ends that many rows above its bottom, above a status row; the
-// offset returned is clamped, so the column's first row shows and no more.
-// Once the form is empty, the frame is the history tail.
+// has below the header, if pinned. Below the header is the column: the
+// history rows above the cursor's row, then the form; when pinned, the
+// history rows start after the marked output, which the header stands for.
+// Scrolled back offset rows, the column ends that many rows above its
+// bottom, above a status row; the offset returned is clamped, so the
+// column's first row shows and no more. Once the form is empty, the frame
+// is the history tail.
 func (s *Screen) frameView(w, h int, form string, offset int) (frame string, area, clamped int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	area = h
 	var rows []string
+	first := 0 // the column's first history row
 	if s.pinsLocked(w, h) {
 		area -= headerRows
 		rows = s.headerLocked(w)
+		first = s.history.markedCount(w)
 	}
 	total := s.history.count(w)
 	if form == "" {
-		rows = append(rows, s.history.slice(w, max(0, total-area), total)...)
+		rows = append(rows, s.history.slice(w, max(first, total-area), total)...)
 		return strings.Join(rows, "\n"), area, 0
 	}
 	formRows := strings.Split(form, "\n")
-	above := total - 1 // the history rows above the cursor's row
+	above := total - 1 - first // the column's history rows, above the cursor's row
 	column := above + len(formRows)
 	if column <= area {
 		offset = 0
@@ -218,7 +222,7 @@ func (s *Screen) frameView(w, h int, form string, offset int) (frame string, are
 		end, n = column-offset, area-1
 	}
 	start := max(0, end-n)
-	rows = append(rows, s.history.slice(w, start, min(end, above))...)
+	rows = append(rows, s.history.slice(w, first+start, first+min(end, above))...)
 	if end > above {
 		rows = append(rows, formRows[max(0, start-above):end-above]...)
 	}

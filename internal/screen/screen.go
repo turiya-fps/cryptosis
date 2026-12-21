@@ -299,9 +299,15 @@ func (s *Screen) redrawLocked() {
 }
 
 // pinsLocked reports whether a w×h window pins the header: once the
-// history outgrows it, if the window is tall enough.
+// history outgrows it and the output after the mark no longer fits below
+// the header, if the window is tall enough. Pinned any sooner, the header
+// would show above the marked output it stands for.
 func (s *Screen) pinsLocked(w, h int) bool {
-	return len(s.header) > 0 && h >= minPinnedRows && s.history.count(w) > h
+	if len(s.header) == 0 || h < minPinnedRows {
+		return false
+	}
+	total := s.history.count(w)
+	return total > h && total-s.history.markedCount(w) > h-headerRows
 }
 
 // headerLocked returns the header's rows cut at width w: a wrapped row
@@ -324,14 +330,17 @@ func (s *Screen) clearAreaLocked() {
 	s.write(clearSeq)
 }
 
-// Pin sets the header kept at the top of the window once the session's
-// output outgrows it, from the next time the screen is drawn again. The
-// header has 7 rows: more are cut, and fewer are followed by blank rows.
+// Pin sets the header kept at the top of the window, and marks the output
+// so far, such as a banner, as what the header stands for: while pinned, it
+// is not drawn below the header. The header is pinned once the output after
+// the mark no longer fits below it, from the next time the screen is drawn
+// again. It has 7 rows: more are cut, and fewer are followed by blank rows.
 func (s *Screen) Pin(header []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.header = make([]string, headerRows)
 	copy(s.header, header)
+	s.history.mark()
 }
 
 // Active reports whether the session is on the alternate screen.
