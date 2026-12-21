@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/turiya-fps/cryptosis/internal/terminal"
 )
 
@@ -29,6 +31,19 @@ const (
 	// leaveSeq clears the alternate screen before switching back, so the
 	// terminal does not keep the session's last screen in memory.
 	leaveSeq = clearSeq + "\x1b[?1049l"
+
+	// headerRows are pinned at the top of the window, above the scroll
+	// region.
+	headerRows = 7
+	// minPinnedRows is the shortest window that pins the header: room for
+	// it, a menu of 9 rows and 4 rows of history.
+	minPinnedRows = headerRows + 9 + 4
+	// resetRegionSeq lets the whole window scroll again. It moves the
+	// cursor home.
+	resetRegionSeq = "\x1b[r"
+	// unpinSeq also turns off the mouse modes a form turns on, in case one
+	// was left on.
+	unpinSeq = resetRegionSeq + ansi.ResetModeMouseButtonEvent + ansi.ResetModeMouseAnyEvent + ansi.ResetModeMouseExtSgr
 )
 
 // Screen owns the terminal's alternate screen for one session. Safe for
@@ -51,7 +66,10 @@ type Screen struct {
 	// pending is a SIGTERM or SIGHUP received during a foreground operation:
 	// the session exits by it once the caller has unwound.
 	pending os.Signal
-	history history // every write's output
+	history history  // every write's output
+	header  []string // pinned once the history outgrows the window
+	// pinned: the header is drawn and the scroll region below it is set.
+	pinned bool
 }
 
 // New returns a Screen writing to out, the terminal, whose typing comes
@@ -233,6 +251,10 @@ func (s *Screen) leaveLocked() {
 	if !s.active {
 		return
 	}
+	if s.pinned { // a scroll region outlives the alternate screen
+		s.write(unpinSeq)
+		s.pinned = false
+	}
 	s.write(leaveSeq)
 	s.restoreIn()
 	s.restoreIn = nil
@@ -253,14 +275,52 @@ func (s *Screen) Reenter() {
 }
 
 // redrawLocked draws as much of the session's output as fits on the
-// cleared screen, ending where the cursor was. Without a window size, from
-// a terminal for in, it draws nothing.
+// cleared screen, ending where the cursor was. Once the output outgrows the
+// window, the header is pinned above it, and the rest of the window is a
+// scroll region, which later output scrolls. Without a window size, from a
+// terminal for in, it draws nothing.
 func (s *Screen) redrawLocked() {
 	w, h, ok := terminal.Size(s.in)
 	if !ok {
 		return
 	}
-	s.write(strings.Join(s.history.tail(w, h), "\r\n"))
+	rows := s.history.tail(w, h+1)
+	if len(s.header) == 0 || h < minPinnedRows || len(rows) <= h {
+		if s.pinned {
+			s.write(resetRegionSeq)
+			s.pinned = false
+		}
+		s.write(strings.Join(rows[max(0, len(rows)-h):], "\r\n"))
+		return
+	}
+	var b strings.Builder
+	b.WriteString(ansi.SetTopBottomMargins(headerRows+1, h)) // moves the cursor home
+	for _, row := range s.header {
+		b.WriteString(ansi.Truncate(row, w, "") + "\r\n") // a wrapped row would push the region down
+	}
+	b.WriteString(strings.Join(rows[len(rows)-(h-headerRows):], "\r\n"))
+	s.write(b.String())
+	s.pinned = true
+}
+
+// clearAreaLocked clears the area below the pinned header, or the whole
+// screen when nothing is pinned, and moves the cursor to its top.
+func (s *Screen) clearAreaLocked() {
+	if s.pinned {
+		s.write(ansi.CursorPosition(1, headerRows+1) + ansi.EraseScreenBelow)
+		return
+	}
+	s.write(clearSeq)
+}
+
+// Pin sets the header kept at the top of the window once the session's
+// output outgrows it, from the next time the screen is drawn again. The
+// header has 7 rows: more are cut, and fewer are followed by blank rows.
+func (s *Screen) Pin(header []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.header = make([]string, headerRows)
+	copy(s.header, header)
 }
 
 // Active reports whether the session is on the alternate screen.
@@ -277,17 +337,18 @@ func (s *Screen) write(seq string) {
 }
 
 // Private shows output that must not be kept, such as decrypted text: fn
-// writes it to w on a cleared screen, and once fn returns the screen is
-// cleared and the session's output drawn again. On the normal screen
-// (accessible mode), whose scrollback would keep it, fn writes on the
-// alternate screen, which is cleared and left once fn returns, or when the
-// session exits meanwhile. Nothing written to w is kept. The screen is not
-// locked while fn runs, so fn may wait for the user. It returns fn's error.
+// writes it to w on a cleared screen, below the header when one is pinned,
+// and once fn returns the screen is cleared and the session's output drawn
+// again. On the normal screen (accessible mode), whose scrollback would keep
+// it, fn writes on the alternate screen, which is cleared and left once fn
+// returns, or when the session exits meanwhile. Nothing written to w is
+// kept. The screen is not locked while fn runs, so fn may wait for the
+// user. It returns fn's error.
 func (s *Screen) Private(fn func(w io.Writer) error) error {
 	s.mu.Lock()
 	onAlt := s.active
 	if onAlt {
-		s.write(clearSeq)
+		s.clearAreaLocked()
 	} else {
 		s.write(enterSeq)
 		s.private = true // so an exit meanwhile leaves it too
