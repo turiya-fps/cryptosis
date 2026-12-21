@@ -16,6 +16,9 @@ type history struct {
 	// line, unless the window's width has changed.
 	rows  []string
 	width int
+	// marked is how many complete lines are marked, the output a pinned
+	// header stands for; markedRows is their number of rows at width.
+	marked, markedRows int
 }
 
 // add appends output to the history, tabs expanded, and returns it as it
@@ -64,14 +67,32 @@ func (h *history) slice(w, from, to int) []string {
 	return rows
 }
 
+// mark marks the complete lines so far.
+func (h *history) mark() {
+	h.marked, h.markedRows = len(h.lines), len(h.rows) // rows are complete once wrapped
+}
+
+// markedCount returns the number of rows of the marked lines wrapped at
+// width w.
+func (h *history) markedCount(w int) int {
+	h.rewrap(w)
+	return h.markedRows
+}
+
 // rewrap wraps the complete lines at width w, unless already wrapped at it.
 func (h *history) rewrap(w int) {
 	if w == h.width {
 		return
 	}
 	h.rows, h.width = nil, w
-	for _, line := range h.lines {
+	for i, line := range h.lines {
+		if i == h.marked {
+			h.markedRows = len(h.rows)
+		}
 		h.rows = append(h.rows, wrap(line, w)...)
+	}
+	if h.marked == len(h.lines) {
+		h.markedRows = len(h.rows)
 	}
 }
 

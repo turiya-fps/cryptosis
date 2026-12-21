@@ -543,6 +543,31 @@ func TestFormWithPinnedHeader(t *testing.T) {
 	})
 }
 
+// While pinned, scrolling back stops at the first row after Pin: the output
+// before it is what the header stands for.
+func TestScrollBackWhilePinnedStopsAtPin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ft := newFormTerm(t, 50, 20)
+		if _, err := io.WriteString(ft.s, lines(1, 10)); err != nil {
+			t.Fatal(err)
+		}
+		ft.s.Pin(header)
+		if _, err := io.WriteString(ft.s, lines(11, 30)); err != nil {
+			t.Fatal(err)
+		}
+
+		ft.start(&fakeForm{view: "F1\nF2"})
+		ft.press(strings.Repeat(wheelUp, 10))
+		ft.checkRows("at the first row", slices.Concat(header, rowsOf(11, 22),
+			[]string{"── 10 rows below · PgDn or wheel to return ──"}))
+
+		ft.press("\x03")
+		if err := ft.wait(); err != nil {
+			t.Fatalf("RunForm = %v", err)
+		}
+	})
+}
+
 // resize makes the terminal w×h, as a window resize does, and reports the
 // new size to the form, as the terminal would (CSI 8 t).
 func (ft *formTerm) resize(w, h int) {

@@ -152,7 +152,7 @@ var titleArt string
 
 // printBanner opens the session, and pins its compact header: the art's
 // wordmark, the info lines and a row for gpg.conf warnings, which the
-// screen shows once the session outgrows the window.
+// screen shows in place of the banner once the session outgrows the window.
 func (a *App) printBanner() {
 	if !a.Config.AccessibleMode { // a screen reader would spell the art out
 		fmt.Fprintln(a.out, titleArt)
@@ -170,15 +170,33 @@ func (a *App) printBanner() {
 		warnings = append(warnings, fmt.Sprintf("warning: %s sets %q: %s",
 			sanitize.Line(warning.File), sanitize.Line(warning.Option), warning.Risk))
 	}
-	for _, line := range slices.Concat(info, warnings) {
+	for _, line := range info {
+		fmt.Fprintln(a.out, line)
+	}
+	// The header stands for the banner printed before it is pinned. Several
+	// warnings, which its row 7 only counts, are printed after, so they stay
+	// in full at the start of the session.
+	several := len(warnings) > 1
+	if several {
+		a.pinHeader(info, warnings)
+	}
+	for _, line := range warnings {
 		fmt.Fprintln(a.out, line)
 	}
 	fmt.Fprintln(a.out)
-	if a.screen != nil {
-		art := strings.Split(strings.TrimRight(titleArt, "\n"), "\n")
-		wordmark := art[len(art)-3:]
-		a.screen.Pin(slices.Concat(wordmark, info, []string{warningRow(warnings)}))
+	if !several {
+		a.pinHeader(info, warnings)
 	}
+}
+
+// pinHeader pins the compact header, which stands for the banner so far.
+func (a *App) pinHeader(info, warnings []string) {
+	if a.screen == nil {
+		return
+	}
+	art := strings.Split(strings.TrimRight(titleArt, "\n"), "\n")
+	wordmark := art[len(art)-3:]
+	a.screen.Pin(slices.Concat(wordmark, info, []string{warningRow(warnings)}))
 }
 
 // warningRow is the pinned header's row for the gpg.conf warnings: the

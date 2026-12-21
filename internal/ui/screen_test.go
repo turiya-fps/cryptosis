@@ -213,10 +213,10 @@ func TestShowOnScreenInSessionIsNotKept(t *testing.T) {
 	}
 }
 
-// Once the session's output outgrows the window, the compact header stays
-// at the top: the wordmark and the info lines, then row 7 for gpg.conf
-// warnings, one as printed or a summary of several, all of which stay in
-// full at the start of the session.
+// Once the session's output after the banner outgrows the window, the
+// compact header stays at the top: the wordmark and the info lines, then
+// row 7 for gpg.conf warnings, one as printed or a summary of several, all
+// of which stay in full at the start of the session.
 func TestPrintBannerPinsHeader(t *testing.T) {
 	warning := gpg.ConfigWarning{File: "/home/u/.gnupg/gpg.conf", Option: "allow-weak-digest-algos", Risk: "accepts SHA-1 signatures"}
 	tests := map[string]struct {
@@ -240,7 +240,7 @@ func TestPrintBannerPinsHeader(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			pty := ptytest.Open(t)
-			pty.SetSize(120, 20) // under the banner's height
+			pty.SetSize(120, 20)
 			var out bytes.Buffer
 			scr := screen.New(&out, pty.TTY, nil)
 			scr.Enter()
@@ -253,6 +253,7 @@ func TestPrintBannerPinsHeader(t *testing.T) {
 			app.SetScreen(scr)
 
 			app.printBanner()
+			fmt.Fprint(scr, strings.Repeat("output\n", 20))
 			out.Reset()
 			scr.Reenter()
 
@@ -272,6 +273,48 @@ func TestPrintBannerPinsHeader(t *testing.T) {
 			}
 			if !slices.Equal(got, want) {
 				t.Errorf("pinned header = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// While pinned, the banner isn't drawn below the header, which stands for
+// it, so the header is pinned once the output after the banner no longer
+// fits below it: 13 rows of a 20-row window, the cursor's row included.
+// Several gpg.conf warnings count as output after it, so they stay in full
+// at the start of the session, as row 7 says; one is in row 7 itself.
+func TestPinnedHeaderHidesBanner(t *testing.T) {
+	warning := gpg.ConfigWarning{File: "/home/u/.gnupg/gpg.conf", Option: "allow-weak-digest-algos", Risk: "accepts SHA-1 signatures"}
+	tests := map[string]struct {
+		warnings []gpg.ConfigWarning
+		output   int // lines after the banner
+		pinned   bool
+	}{
+		"no warnings, fits":          {nil, 12, false},
+		"no warnings, outgrows":      {nil, 13, true},
+		"one warning, fits":          {[]gpg.ConfigWarning{warning}, 12, false},
+		"one warning, outgrows":      {[]gpg.ConfigWarning{warning}, 13, true},
+		"several warnings, fits":     {[]gpg.ConfigWarning{warning, warning, warning}, 8, false}, // and the warnings, a blank line
+		"several warnings, outgrows": {[]gpg.ConfigWarning{warning, warning, warning}, 9, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			pty := ptytest.Open(t)
+			pty.SetSize(120, 20)
+			var out bytes.Buffer
+			scr := screen.New(&out, pty.TTY, nil)
+			scr.Enter()
+			defer scr.Leave()
+			app := New(Startup{AppVersion: "dev", ConfigWarnings: tc.warnings}, scr)
+			app.SetScreen(scr)
+
+			app.printBanner()
+			fmt.Fprint(scr, strings.Repeat("output\n", tc.output))
+			out.Reset()
+			scr.Reenter()
+
+			if got := strings.HasPrefix(out.String(), enterAlt+"\x1b[8;20r"); got != tc.pinned {
+				t.Errorf("pinned = %v, want %v: %q", got, tc.pinned, out.String())
 			}
 		})
 	}
