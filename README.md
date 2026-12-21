@@ -61,6 +61,8 @@ The sha256 check proves integrity only. Authenticity needs [cosign](https://docs
 
 Run `cryptosis` in a terminal (piped I/O is refused). Settings live in `~/.config/cryptosis/config.json` (or `$XDG_CONFIG_HOME`): keyserver (default keys.openpgp.org), clipboard auto-clear, key defaults, armor, accessible mode, PGP file directory (browsed from Encrypt & decrypt, where dotfiles and symlinks are not listed; default folder for key exports, revocation certificates and saved results), and whether every recipient must have a post-quantum subkey (`requirePostQuantumRecipients`, off).
 
+Once the output outgrows the window, a short header stays at the top. In any form, PgUp/PgDn and the mouse wheel scroll back through the output, and any other key returns to the form. Hold Shift to select text with the mouse.
+
 ## Post-quantum encryption
 
 Ciphertext recorded today could be decrypted by a future quantum computer. GnuPG ≥ 2.5.14 adds composite Kyber + X25519 encryption subkeys (`ky768_cv25519`); cryptosis uses them wherever it can. This protects encryption only: GnuPG has no post-quantum signatures.
@@ -80,7 +82,7 @@ Goal: no more attack surface than typing the gpg commands yourself. Trusted: gpg
 - Every command previewed, including post-quantum subkey pins (`--recipient <fpr>!`) and `--require-pqc-encryption`; secret export/delete need the typed fingerprint
 - Warns on risky `gpg.conf` options (`always-trust`, `encrypt-to`, `pinentry-mode loopback`…)
 - Untrusted text (UIDs, keyserver data, plaintext) stripped of control/ANSI/bidi characters; plaintext shown on a cleared screen, cleared again after Enter
-- Session runs on the terminal's alternate screen, left on every exit (Quit, error, Ctrl-C, SIGTERM, SIGHUP): no banner, key lists, fingerprints or gpg output left in the terminal or its scrollback, and pending clipboard clears still run. Output taller than the window can't be scrolled back. Accessible mode stays on the normal screen, so its output stays in the terminal
+- Session runs on the terminal's alternate screen, left on every exit (Quit, error, Ctrl-C, SIGTERM, SIGHUP): no banner, key lists, fingerprints or gpg output left in the terminal or its scrollback, and pending clipboard clears still run. While a form is open, PgUp/PgDn and the mouse wheel scroll back through the session's output, which is kept in memory for this session only. Decrypted text shown on screen is never kept, so it can't be scrolled back to. Accessible mode stays on the normal screen, so its output stays in the terminal
 - Typing outside a form isn't shown: echo is off on the alternate screen and during every gpg run (accessible mode included), and what was typed during a run is discarded after it. A passphrase typed into the terminal by mistake is neither shown nor read by the next prompt. A pinentry window may open without focus (Wayland), so cryptosis says to type there
 - Imports: read once, previewed with `show-only`, same bytes imported; fetched keys must match the fingerprint or email asked for
 - No expired/revoked recipients; unverified ones only if enabled, flagged per use
@@ -97,7 +99,7 @@ Vulnerabilities: see [SECURITY.md](SECURITY.md).
 
 - **Ctrl-C ignored at passphrase prompt:** use pinentry's Cancel/Esc.
 - **cryptosis seems to hang:** gpg is waiting for a passphrase window that opened behind other windows (seen with `pinentry-gnome3` on KDE Wayland); look there. On KDE, `pinentry-program /usr/bin/pinentry-qt` in `~/.gnupg/gpg-agent.conf` may help.
-- **Typing not shown in the shell after cryptosis was killed (`kill -9`):** run `stty sane` or `reset`.
+- **Typing not shown, or clicks print escape codes, in the shell after cryptosis was killed (`kill -9`):** run `reset` (`stty sane` fixes only the typing).
 - **pinentry "Required environment variable not set":** no terminfo for `$TERM`; install it or use `TERM=xterm-256color`.
 - **No passphrase prompt on macOS:** pinentry-mac saved it in Keychain; remove it there.
 - **keys.openpgp.org key "no user ID":** owner hasn't verified their address; get the key from them.
