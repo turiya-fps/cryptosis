@@ -513,25 +513,29 @@ func (a *App) saveResult(data []byte, suggested string) (saved bool, err error) 
 // when the user presses Enter, so plaintext does not stay in the scrollback.
 // Control and invisible characters are stripped for display; save to a file
 // for the exact bytes.
+//
+// In a session the screen shows it as private output, never kept in the
+// session's history.
 func (a *App) showOnScreen(text, label string) error {
-	if a.in == nil {
-		fmt.Fprintf(a.out, "\n%s\n%s\n", label, sanitize.Text(text))
-		fmt.Fprintln(a.out, "(no input available; text not cleared — prefer a file destination)")
+	show := func(w io.Writer) error {
+		if a.in == nil {
+			fmt.Fprintf(w, "\n%s\n%s\n", label, sanitize.Text(text))
+			fmt.Fprintln(w, "(no input available; text not cleared — prefer a file destination)")
+			return nil
+		}
+		fmt.Fprintf(w, "%s\n\n%s\n", sanitize.Line(label), sanitize.Text(text))
+		fmt.Fprint(w, "\n[sanitized view; control characters removed — press Enter to clear]")
+		_, _ = bufio.NewReader(a.in).ReadString('\n') // any end of input clears it too
 		return nil
 	}
-	show := "\x1b[?1049h\x1b[H\x1b[2J" // alternate screen, cleared
-	hide := "\x1b[?1049l\x1b[H\x1b[2J" // back to the main screen, cleared
-	if a.screen != nil && a.screen.Active() {
-		// The session is on the alternate screen already, which cannot nest.
-		show, hide = "\x1b[H\x1b[2J", "\x1b[H\x1b[2J"
+	if a.screen != nil {
+		return a.screen.Private(show)
 	}
-	fmt.Fprint(a.out, show)
-	fmt.Fprintf(a.out, "%s\n\n%s\n", sanitize.Line(label), sanitize.Text(text))
-	fmt.Fprint(a.out, "\n[sanitized view; control characters removed — press Enter to clear]")
-
-	reader := bufio.NewReader(a.in)
-	_, _ = reader.ReadString('\n')
-
-	fmt.Fprint(a.out, hide)
-	return nil
+	if a.in == nil {
+		return show(a.out)
+	}
+	fmt.Fprint(a.out, "\x1b[?1049h\x1b[H\x1b[2J") // alternate screen, cleared
+	err := show(a.out)
+	fmt.Fprint(a.out, "\x1b[?1049l\x1b[H\x1b[2J") // back to the main screen, cleared
+	return err
 }

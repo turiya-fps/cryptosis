@@ -1,5 +1,5 @@
 // Package terminal keeps what is typed into the user's terminal from being
-// shown or read when no prompt is asking for it.
+// shown or read when no prompt is asking for it, and reports its size.
 package terminal
 
 import (

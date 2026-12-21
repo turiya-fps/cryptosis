@@ -3,6 +3,10 @@
 // the session (banner, key lists, gpg output) stays in the terminal or its
 // scrollback once cryptosis exits. On the alternate screen the terminal does
 // not echo typing: forms read keys in raw mode, and nothing else should show.
+//
+// The session's output is also kept in memory, for the session only, to
+// draw it again after something clears the screen. Private output, such as
+// decrypted text, is never kept.
 package screen
 
 import (
@@ -10,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -17,12 +22,13 @@ import (
 )
 
 const (
+	clearSeq = "\x1b[H\x1b[2J"
 	// enterSeq switches to the alternate screen and clears it: some
 	// terminals keep its old content.
-	enterSeq = "\x1b[?1049h\x1b[H\x1b[2J"
+	enterSeq = "\x1b[?1049h" + clearSeq
 	// leaveSeq clears the alternate screen before switching back, so the
 	// terminal does not keep the session's last screen in memory.
-	leaveSeq = "\x1b[H\x1b[2J\x1b[?1049l"
+	leaveSeq = clearSeq + "\x1b[?1049l"
 )
 
 // Screen owns the terminal's alternate screen for one session. Safe for
@@ -33,6 +39,9 @@ type Screen struct {
 	in     *os.File // the terminal typing comes from; nil when there is none
 	onExit func()
 	active bool // on the alternate screen
+	// private: Private is showing its output on the alternate screen, for
+	// a session on the normal screen.
+	private bool
 	// restoreIn puts back in's mode; set while on the alternate screen.
 	restoreIn func()
 	// cancel is set while a foreground operation runs.
@@ -42,6 +51,7 @@ type Screen struct {
 	// pending is a SIGTERM or SIGHUP received during a foreground operation:
 	// the session exits by it once the caller has unwound.
 	pending os.Signal
+	history history // every write's output
 }
 
 // New returns a Screen writing to out, the terminal, whose typing comes
@@ -182,14 +192,20 @@ func (s *Screen) exitLocked(sig os.Signal) {
 	select {}
 }
 
-// Write writes session output, in turn with the screen's own sequences.
+// Write writes session output, in turn with the screen's own sequences,
+// and keeps it, to draw it again after something clears the screen. Tabs
+// are written as spaces, so the output wraps as kept.
 func (s *Screen) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.out.Write(p)
+	if _, err := io.WriteString(s.out, s.history.add(string(p))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
-// Enter switches to the alternate screen, unless already on it.
+// Enter switches to the alternate screen, unless already on it, and draws
+// the session's output so far.
 func (s *Screen) Enter() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,6 +213,7 @@ func (s *Screen) Enter() {
 		return
 	}
 	s.write(enterSeq)
+	s.redrawLocked()
 	s.restoreIn = terminal.Quiet(s.in)
 	s.active = true
 }
@@ -209,6 +226,10 @@ func (s *Screen) Leave() {
 }
 
 func (s *Screen) leaveLocked() {
+	if s.private {
+		s.write(leaveSeq)
+		s.private = false
+	}
 	if !s.active {
 		return
 	}
@@ -219,14 +240,27 @@ func (s *Screen) leaveLocked() {
 }
 
 // Reenter switches to the alternate screen again after something else left
-// it behind the session's back, such as a curses pinentry closing. It does
-// nothing when the session is not on the alternate screen.
+// it behind the session's back, such as a curses pinentry closing, and draws
+// the session's output again. It does nothing when the session is not on
+// the alternate screen.
 func (s *Screen) Reenter() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.active {
 		s.write(enterSeq)
+		s.redrawLocked()
 	}
+}
+
+// redrawLocked draws as much of the session's output as fits on the
+// cleared screen, ending where the cursor was. Without a window size, from
+// a terminal for in, it draws nothing.
+func (s *Screen) redrawLocked() {
+	w, h, ok := terminal.Size(s.in)
+	if !ok {
+		return
+	}
+	s.write(strings.Join(s.history.tail(w, h), "\r\n"))
 }
 
 // Active reports whether the session is on the alternate screen.
@@ -240,4 +274,44 @@ func (s *Screen) Active() bool {
 // terminal is gone or not one.
 func (s *Screen) write(seq string) {
 	_, _ = io.WriteString(s.out, seq) // see above: nothing useful to do with the error
+}
+
+// Private shows output that must not be kept, such as decrypted text: fn
+// writes it to w on a cleared screen, and once fn returns the screen is
+// cleared and the session's output drawn again. On the normal screen
+// (accessible mode), whose scrollback would keep it, fn writes on the
+// alternate screen, which is cleared and left once fn returns, or when the
+// session exits meanwhile. Nothing written to w is kept. The screen is not
+// locked while fn runs, so fn may wait for the user. It returns fn's error.
+func (s *Screen) Private(fn func(w io.Writer) error) error {
+	s.mu.Lock()
+	onAlt := s.active
+	if onAlt {
+		s.write(clearSeq)
+	} else {
+		s.write(enterSeq)
+		s.private = true // so an exit meanwhile leaves it too
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if onAlt {
+			s.write(clearSeq)
+			s.redrawLocked()
+		} else {
+			s.leaveLocked()
+		}
+	}()
+	return fn(privateWriter{s})
+}
+
+// privateWriter writes to the terminal, in turn with the screen's own
+// sequences, and keeps nothing.
+type privateWriter struct{ s *Screen }
+
+func (w privateWriter) Write(p []byte) (int, error) {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	return w.s.out.Write(p)
 }
